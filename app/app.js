@@ -461,7 +461,7 @@
     h += '<div class="set-row"><label>GitHub sync<small class="dim" style="display:block">' +
       (tok ? "Token saved on this phone" + (sl && sl.ok ? ", last synced " + esc(C.hm(new Date(sl.at).toTimeString().slice(0, 5))) : sl ? ", not reaching GitHub: " + esc(sl.msg) : "") + ". Check-ins go to mise-data, sessions to anvil-data." : "No token on this phone, so nothing leaves it. Paste the token the old Anvil used.") +
       '</small></label><button class="knob' + (tok ? "" : " arc") + '" data-x="token">' + (tok ? "Replace" : "Add token") + "</button></div>";
-    h += '<div class="set-row"><label>Reminders until recorded<small class="dim" style="display:block">Every ' + T.reminders.repeatMinutes + ' min, normal priority, so Do Not Disturb holds. While Anvil is open or in the background.</small></label><button class="knob' + (T.reminders.on ? " arc" : "") + '" data-x="rem">' + (T.reminders.on ? "On" : "Off") + "</button></div>";
+    h += '<div class="set-row"><label>Reminders until recorded<small class="dim" style="display:block">Every ' + T.reminders.repeatMinutes + ' min, normal priority, so Do Not Disturb holds. While Anvil is open.</small></label><button class="knob' + (T.reminders.on ? " arc" : "") + '" data-x="rem">' + (T.reminders.on ? "On" : "Off") + "</button></div>";
     if (perm !== "granted" && perm !== "unsupported") h += '<div class="set-row"><label>Notifications are ' + esc(perm) + '</label><button class="knob arc" data-x="perm">Allow</button></div>';
     if (perm === "unsupported") h += '<p class="small dim">This browser has no notifications. On an iPhone, add Anvil to the home screen first.</p>';
     var push = store.get("push", null), ps = store.get("push.state", null);
