@@ -208,8 +208,12 @@
       var oa = store.get("outbox.activities", { put: [], del: [] });
       return store.get("outbox.daily", []).length + store.get("outbox.sessions", []).length + oa.put.length + oa.del.length;
     }
+    // While a flush runs, a second caller waits on THAT flush, never a resolved promise: pull()
+    // must not read GitHub before the in-flight PUT lands (audit 2026-10-23, finding 3).
+    var inflight = null;
     function flush() {
-      if (!has() || busy) return Promise.resolve();
+      if (!has()) return Promise.resolve();
+      if (busy && inflight) return inflight;
       var od = store.get("outbox.daily", []), os = store.get("outbox.sessions", []);
       var oa = store.get("outbox.activities", { put: [], del: [] });
       if (!od.length && !os.length && !oa.put.length && !oa.del.length) return Promise.resolve();
@@ -241,9 +245,10 @@
           });
         });
       });
-      return p.then(function () { last = { ok: true, at: Date.now(), msg: "" }; },
+      inflight = p.then(function () { last = { ok: true, at: Date.now(), msg: "" }; },
         function (e) { last = { ok: false, at: Date.now(), msg: String(e && e.message || e) }; })
-        .then(function () { busy = false; store.set("sync.last", last); if (onChange) onChange(); });
+        .then(function () { busy = false; inflight = null; store.set("sync.last", last); if (onChange) onChange(); });
+      return inflight;
     }
     function pull() {
       if (!has()) return Promise.resolve();

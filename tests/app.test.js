@@ -287,6 +287,48 @@ test("a workout left unfiled survives the next open: filed, pushed, and still th
   }
 });
 
+// Audit 2026-10-23, finding 3: a pull that starts while a flush is mid-PUT used to read GitHub
+// at once, get the copy from before the PUT, and then drop the just-filed session when the flush
+// cleared the outbox ahead of the pull's handler. The pull must wait for the flush in flight.
+test("a pull during a running flush waits for it and keeps the just-filed session", async () => {
+  const { store } = memStore();
+  const files = {
+    "mise-data/fitness/daily.json": { days: [] },
+    "anvil-data/workouts.json": { templates: [], sessions: [] },
+    "anvil-data/activities.json": { activities: [] },
+  };
+  const ls = { "anvil.pat": "test-token" };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  globalThis.localStorage = { getItem: (k) => (k in ls ? ls[k] : null) };
+  globalThis.fetch = async (url, opt = {}) => {
+    const m = /repos\/JannikSin\/([^/]+)\/contents\/([^?]+)/.exec(url);
+    const key = `${m[1]}/${m[2]}`;
+    if ((opt.method || "GET") === "PUT") {
+      await wait(30); // the PUT is slow to land
+      files[key] = JSON.parse(Buffer.from(JSON.parse(opt.body).content, "base64").toString("utf8"));
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    const content = Buffer.from(JSON.stringify(files[key] || null)).toString("base64"); // what GitHub holds right now
+    await wait(30); // and the answer comes back later
+    return { ok: true, status: 200, json: async () => ({ content, sha: "s" }) };
+  };
+  try {
+    store.set("draft", { id: "d2", date: "2026-10-16", template: "pull-a", lifts: { "pull-a-cable-row": { key: "cable-row", w: 140, r: 8, logged: true } } });
+    const rec = C.fileStaleDraft(store, "2026-10-17", P);
+    store.set("outbox.sessions", [rec.id]); // queued without the debounce timer
+    const S = Y.make(store, P, null);
+    const first = S.flush(); // its GET answers at ~30 ms, its PUT lands at ~60 ms
+    await wait(45); // so the pull starts while the PUT is in flight
+    await S.pull();
+    await first;
+    assert.ok(files["anvil-data/workouts.json"].sessions.some((s) => s.id === "d2"), "never reached anvil-data");
+    assert.ok(store.get("sessions", []).some((s) => s.id === "d2"), "dropped from the local record by the pull");
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+  }
+});
+
 test("an export never carries the GitHub token, and an import never replaces it", () => {
   assert.equal(C.portableKey("anvil.pat"), false);
   assert.equal(C.portableKey("anvil.pat.savedAt"), false);
