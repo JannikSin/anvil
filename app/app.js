@@ -557,7 +557,7 @@
       if (sent[k] && now - sent[k] < every) return;
       sent[k] = now;
       var body = it.names.join(", ") + ". One tap in Anvil records it.";
-      var opts = { body: body, tag: "anvil-" + it.key, renotify: true, icon: "icon.svg" }; // default priority: Do Not Disturb holds
+      var opts = { body: body, tag: "anvil-" + it.key, renotify: true, icon: "./icons/icon-192.png" }; // default priority: Do Not Disturb holds
       if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(function (r) { r.showNotification(cap(it.label), opts); });
       else try { new Notification(cap(it.label), opts); } catch (e) {}
     });
