@@ -287,9 +287,19 @@
     if (T.reward) evening.push({ key: "reward", label: "Took it: " + T.reward, time: null, kind: "tick", done: !!r.reward, detail: "Earned when the spine and the day's work are done" });
 
     return {
-      morning: morning, day: dayItems, evening: evening, weekend: weekend,
+      morning: morning, day: dayItems, evening: evening, weekend: weekend, rulesTonight: rules,
       lastFirstLine: (yrow.routine && yrow.routine.firstLine) || null
     };
+  }
+
+  // The nights the clock rules apply, read from the profile, never typed into a sentence:
+  // [0,1,2,3,4] -> "Sun to Thu", [1,3] -> "Mon, Wed", [] -> "".
+  function nightsLabel(days) {
+    var d = (days || []).slice().sort(function (a, b) { return a - b; });
+    if (!d.length) return "";
+    if (d.length === 7) return "every night";
+    var run = d.length >= 3 && d[d.length - 1] - d[0] === d.length - 1;
+    return run ? DAYS[d[0]] + " to " + DAYS[d[d.length - 1]] : d.map(function (i) { return DAYS[i]; }).join(", ");
   }
 
   // ---------- Core Sessions: rotation by date, a timeline built from the data ----------
@@ -393,7 +403,7 @@
 
   var api = {
     dateKey: dateKey, parseKey: parseKey, addDays: addDays, weekday: weekday, weekStart: weekStart, daysBetween: daysBetween,
-    label: label, longLabel: longLabel, hm: hm, minutesOf: minutesOf, addMinutes: addMinutes, DAYS: DAYS,
+    label: label, longLabel: longLabel, hm: hm, nightsLabel: nightsLabel, minutesOf: minutesOf, addMinutes: addMinutes, DAYS: DAYS,
     makeStore: makeStore, upsertDay: upsertDay, day: day, uid: uid,
     profile: profile, saveTraining: saveTraining,
     planCheck: planCheck, nextInQueue: nextInQueue, filedFor: filedFor, sessions: sessions,

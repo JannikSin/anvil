@@ -46,7 +46,7 @@
       if (pr.template) h.push(templateNote());
       h.push(plate("Morning", R.weekend ? "weekend times" : "", R.morning, sel, isToday, R.lastFirstLine));
       h.push(plate("Day", "", R.day, sel, isToday).replace("</section>", activitiesHTML(sel) + '<button class="knob" style="width:100%;margin:8px 0 4px" data-act="activity">Something else today: tennis, run, walk</button></section>'));
-      h.push(plate("Evening", R.weekend ? "no clock rule tonight" : "", R.evening, sel, isToday));
+      h.push(plate("Evening", R.rulesTonight ? "" : "no clock rule tonight", R.evening, sel, isToday));
       h.push('<div class="actions"><button class="knob" data-act="week">The week</button><button class="knob" data-act="settings">Settings</button></div>');
     }
     h.push(syncLine());
@@ -456,7 +456,7 @@
     var T = prof().training, perm = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
     // The routine is fixed and comes from the profile: nothing here builds it or asks for a time
     // ("Just tell me the routine. Don't make me create it on the spot", David, 10/13).
-    var h = "<h2>Settings</h2>" + (prof().template ? "<p class='dim small'>This phone has only the blank routine; your own arrives from anvil-data with sync.</p>" : "<p class='dim small'>Your routine is set: wake " + C.hm(T.days.weekday.wake) + " weekdays, " + C.hm(T.days.weekend.wake) + " weekends, lights out " + C.hm(T.evening.lightsOut) + " Sun to Thu, sessions about " + T.sessionMinutes + " min. There is nothing to set up.</p>");
+    var h = "<h2>Settings</h2>" + (prof().template ? "<p class='dim small'>This phone has only the blank routine; your own arrives from anvil-data with sync.</p>" : "<p class='dim small'>Your routine is set: wake " + C.hm(T.days.weekday.wake) + " weekdays, " + C.hm(T.days.weekend.wake) + " weekends, " + (T.evening.rulesOn.length ? "lights out " + C.hm(T.evening.lightsOut) + " " + C.nightsLabel(T.evening.rulesOn) : "no clock rule at night") + ", sessions about " + T.sessionMinutes + " min. There is nothing to set up.</p>");
     var tok = S.has(), sl = store.get("sync.last", null);
     h += '<div class="set-row"><label>GitHub sync<small class="dim" style="display:block">' +
       (tok ? "Token saved on this phone" + (sl && sl.ok ? ", last synced " + esc(C.hm(new Date(sl.at).toTimeString().slice(0, 5))) : sl ? ", not reaching GitHub: " + esc(sl.msg) : "") + ". Check-ins go to mise-data, sessions to anvil-data." : "No token on this phone, so nothing leaves it. Paste the token the old Anvil used.") +
