@@ -287,6 +287,16 @@ test("a workout left unfiled survives the next open: filed, pushed, and still th
   }
 });
 
+test("a left-over draft holding only a note is not filed and does not move the queue on", () => {
+  const { store } = memStore();
+  const before = C.nextInQueue(store, P);
+  store.set("draft", { id: "n1", date: "2026-10-16", template: "pull-a", lifts: { "pull-a-cable-row": { key: "cable-row", w: 140, r: 8, logged: false, note: "skipped, shoulder" } } });
+  assert.equal(C.fileStaleDraft(store, "2026-10-17", P), null);
+  assert.equal(store.get("draft", null), null, "the stale draft is cleared");
+  assert.equal(C.filedFor(store, P).length, 0);
+  assert.equal(C.nextInQueue(store, P), before, "the queue stays where it was");
+});
+
 test("the Evening header follows the profile's clock-rule nights, not the weekend", () => {
   const { store } = memStore();
   store.set("profile.mine", FIXTURE);

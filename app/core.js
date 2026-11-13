@@ -385,11 +385,13 @@
 
   // A draft left from an earlier day: what was logged then was recorded then, so it is filed under
   // its own date and nothing is lost. Returns the filed record (the caller must queue it for sync,
-  // or the next pull drops it: Tribunal 10/17), or null when the draft held nothing.
+  // or the next pull drops it: Tribunal 10/17), or null when the draft held no logged set. The
+  // same rule as the File button: a note alone ("skipped, shoulder") is not a session and must
+  // not move the queue on.
   function fileStaleDraft(store, today, P) {
     var old = store.get("draft", null);
     if (!old || old.date === today) return null;
-    var kept = Object.keys(old.lifts || {}).some(function (k) { return old.lifts[k].logged || old.lifts[k].note; });
+    var kept = Object.keys(old.lifts || {}).some(function (k) { return old.lifts[k].logged; });
     if (!kept) { store.del("draft"); return null; }
     return fileSession(store, old, P);
   }
