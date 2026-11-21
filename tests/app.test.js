@@ -287,6 +287,53 @@ test("a workout left unfiled survives the next open: filed, pushed, and still th
   }
 });
 
+// Audit 2026-11-06, finding 3: a send already running made flush() return at once, so the pull that
+// boot() runs on every return to the app could read workouts.json before the send landed, then drop
+// the session once the send emptied the outbox. A slow PUT drives exactly that gap.
+test("a pull during a send waits for it: a session being sent is never dropped from the phone", async () => {
+  const { store } = memStore();
+  const files = {
+    "mise-data/fitness/daily.json": { days: [] },
+    "anvil-data/workouts.json": { sessions: [] },
+    "anvil-data/activities.json": { activities: [] },
+  };
+  const ls = { "anvil.pat": "test-token" };
+  globalThis.localStorage = { getItem: (k) => (k in ls ? ls[k] : null) };
+  // The send's own read is quick and its PUT lands at 20 ms. Any later read of workouts.json takes
+  // the file as it stood when asked and answers at 50 ms: a pull that asks before the PUT lands gets
+  // the old copy back after the send has already emptied the outbox.
+  let workoutReads = 0;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  globalThis.fetch = async (url, opt = {}) => {
+    const m = /repos\/JannikSin\/([^/]+)\/contents\/([^?]+)/.exec(url);
+    const key = `${m[1]}/${m[2]}`;
+    if ((opt.method || "GET") === "PUT") {
+      await wait(20);
+      files[key] = JSON.parse(Buffer.from(JSON.parse(opt.body).content, "base64").toString("utf8"));
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    if (!(key in files)) return { ok: false, status: 404, json: async () => ({}) };
+    const content = Buffer.from(JSON.stringify(files[key])).toString("base64");
+    if (key === "anvil-data/workouts.json" && workoutReads++ > 0) await wait(50);
+    return { ok: true, status: 200, json: async () => ({ content, sha: "s" }) };
+  };
+  try {
+    store.set("draft", { id: "d2", date: "2026-10-16", template: "pull-a", lifts: { "pull-a-cable-row": { key: "cable-row", w: 140, r: 8, logged: true } } });
+    const rec = C.fileStaleDraft(store, "2026-10-17", P);
+    assert.ok(rec);
+    store.set("outbox.sessions", [rec.id]);   // queued without the 2.5 s timer
+    const S = Y.make(store, P, null);
+    const sending = S.flush();
+    await S.pull();
+    await sending;
+    assert.ok(files["anvil-data/workouts.json"].sessions.some((s) => s.id === "d2"), "never reached anvil-data");
+    assert.ok(store.get("sessions", []).some((s) => s.id === "d2"), "the pull dropped the session the send was carrying");
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+  }
+});
+
 test("an export never carries the GitHub token, and an import never replaces it", () => {
   assert.equal(C.portableKey("anvil.pat"), false);
   assert.equal(C.portableKey("anvil.pat.savedAt"), false);
