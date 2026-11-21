@@ -278,18 +278,24 @@
     var h = "<h2>Check-in</h2><p class='dim small'>" + esc(C.longLabel(date)) + ". Three numbers, then you are done.</p>";
     F.forEach(function (x) {
       var last = C.lastValue(store, date, x.f);
-      var v = row[x.f] != null ? row[x.f] : last ? last.v : (x.f === "pushups" ? prof().training.pushups : null);
+      // weight and sleep start empty, the last value only as a placeholder: a Save with an untouched
+      // field must not record yesterday's number as today's (audit 2026-11-06, finding 1)
+      var v = row[x.f] != null ? row[x.f] : x.f === "pushups" ? (last ? last.v : prof().training.pushups) : null;
       vals[x.f] = v;
       h += '<div class="field"><label for="ci-' + x.f + '">' + x.label + "<small>" + (last ? "Last: " + fmt(last.v) + " on " + C.label(last.date) : "No earlier entry") + (x.unit ? " · " + x.unit : "") + "</small></label>" +
         '<button class="knob" type="button" data-step="' + x.f + '" data-d="' + -x.step + '">&#8722;</button>' +
-        '<input id="ci-' + x.f + '" type="number" inputmode="decimal" step="' + x.step + '" value="' + fmt(v) + '">' +
+        '<input id="ci-' + x.f + '" type="number" inputmode="decimal" step="' + x.step + '" value="' + fmt(v) + '"' + (v == null && last ? ' placeholder="' + fmt(last.v) + '"' : "") + ">" +
         '<button class="knob" type="button" data-step="' + x.f + '" data-d="' + x.step + '">+</button></div>';
     });
     h += '<div class="actions"><button class="knob" type="button" data-x="skip">Not now</button><button class="knob arc" type="button" data-x="save">Save</button></div>';
     sheet.innerHTML = h;
     sheet.onclick = function (e) {
       var b = e.target.closest("button"); if (!b) return;
-      if (b.dataset.step) { var inp = document.getElementById("ci-" + b.dataset.step); inp.value = fmt(Math.max(0, (+inp.value || 0) + +b.dataset.d)); return; }
+      if (b.dataset.step) {
+        // an empty field steps from the last value shown as its placeholder, not from zero
+        var inp = document.getElementById("ci-" + b.dataset.step), from = inp.value !== "" ? +inp.value : +inp.placeholder || 0;
+        inp.value = fmt(Math.max(0, from + +b.dataset.d)); return;
+      }
       if (b.dataset.x === "save") {
         var p = {};
         F.forEach(function (x) { var v = document.getElementById("ci-" + x.f).value; if (v !== "") p[x.f] = +v; });
