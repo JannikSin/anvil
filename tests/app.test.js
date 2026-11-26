@@ -329,6 +329,37 @@ test("a pull during a running flush waits for it and keeps the just-filed sessio
   }
 });
 
+test("a left-over draft holding only a note is not filed and does not move the queue on", () => {
+  const { store } = memStore();
+  const before = C.nextInQueue(store, P);
+  store.set("draft", { id: "n1", date: "2026-10-16", template: "pull-a", lifts: { "pull-a-cable-row": { key: "cable-row", w: 140, r: 8, logged: false, note: "skipped, shoulder" } } });
+  assert.equal(C.fileStaleDraft(store, "2026-10-17", P), null);
+  assert.equal(store.get("draft", null), null, "the stale draft is cleared");
+  assert.equal(C.filedFor(store, P).length, 0);
+  assert.equal(C.nextInQueue(store, P), before, "the queue stays where it was");
+});
+
+test("the Evening header follows the profile's clock-rule nights, not the weekend", () => {
+  const { store } = memStore();
+  store.set("profile.mine", FIXTURE);
+  const pr = C.profile(store, TEMPLATE);
+  // 2026-10-18 is a Sunday: a weekend day, but a rules night in the fixture (Sun to Thu)
+  const sun = C.routine(store, "2026-10-18", pr, P);
+  assert.equal(sun.weekend, true);
+  assert.equal(sun.rulesTonight, true);
+  assert.ok(sun.evening.some((i) => i.key === "kitchen"), "Sunday lists the kitchen close");
+  // 2026-10-17 is a Saturday: no rule
+  assert.equal(C.routine(store, "2026-10-17", pr, P).rulesTonight, false);
+  // 2026-10-16 is a Friday: a weekday with no rule
+  assert.equal(C.routine(store, "2026-10-16", pr, P).rulesTonight, false);
+  const src = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.ok(!/R\.weekend \? "no clock rule tonight"/.test(src), "the header must not key off the weekend");
+  assert.ok(!src.includes('" Sun to Thu'), "the Settings sentence reads the nights from the profile");
+  assert.equal(C.nightsLabel([0, 1, 2, 3, 4]), "Sun to Thu");
+  assert.equal(C.nightsLabel([3, 1]), "Mon, Wed");
+  assert.equal(C.nightsLabel([]), "");
+});
+
 test("an export never carries the GitHub token, and an import never replaces it", () => {
   assert.equal(C.portableKey("anvil.pat"), false);
   assert.equal(C.portableKey("anvil.pat.savedAt"), false);
