@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { Buffer } from "node:buffer";
 
 const require = createRequire(import.meta.url);
@@ -358,6 +358,18 @@ test("the Evening header follows the profile's clock-rule nights, not the weeken
   assert.equal(C.nightsLabel([0, 1, 2, 3, 4]), "Sun to Thu");
   assert.equal(C.nightsLabel([3, 1]), "Mon, Wed");
   assert.equal(C.nightsLabel([]), "");
+});
+
+// Audit 2026-11-06, finding 6: every reminder asked for an icon.svg that was never shipped.
+test("a reminder's icon is a file the repo ships and the shell caches", () => {
+  const src = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+  const icons = [...src.matchAll(/icon: "([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(icons.length > 0);
+  icons.forEach((u) => {
+    assert.ok(existsSync(new URL("../" + u.replace(/^\.\//, ""), import.meta.url)), u + " is not in the repo");
+    assert.ok(sw.includes('"' + u + '"'), u + " is not in the shell");
+  });
 });
 
 test("an export never carries the GitHub token, and an import never replaces it", () => {
