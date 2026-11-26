@@ -173,7 +173,7 @@
 
   // ---------- the runtime side: outbox, flush, pull ----------
   function make(store, P, onChange) {
-    var busy = false, last = { ok: null, at: null, msg: "" };
+    var busy = null, last = { ok: null, at: null, msg: "" };
     function has() { return !!token(); }
     // typing a note fires on every key: gather a burst into one commit
     var timer = null;
@@ -209,11 +209,13 @@
       return store.get("outbox.daily", []).length + store.get("outbox.sessions", []).length + oa.put.length + oa.del.length;
     }
     function flush() {
-      if (!has() || busy) return Promise.resolve();
+      if (!has()) return Promise.resolve();
+      // a flush already running is handed back, not skipped: pull() waits on it, so it never reads
+      // the remote before a just-filed session lands and drops it from the phone (audit 10/23 #3)
+      if (busy) return busy;
       var od = store.get("outbox.daily", []), os = store.get("outbox.sessions", []);
       var oa = store.get("outbox.activities", { put: [], del: [] });
       if (!od.length && !os.length && !oa.put.length && !oa.del.length) return Promise.resolve();
-      busy = true;
       var p = Promise.resolve();
       if (od.length) p = p.then(function () {
         return update(MISE, DAILY, function (f) { return applyDaily(f, od); }, "anvil: check-in and routine").then(function () {
@@ -241,9 +243,10 @@
           });
         });
       });
-      return p.then(function () { last = { ok: true, at: Date.now(), msg: "" }; },
+      busy = p.then(function () { last = { ok: true, at: Date.now(), msg: "" }; },
         function (e) { last = { ok: false, at: Date.now(), msg: String(e && e.message || e) }; })
-        .then(function () { busy = false; store.set("sync.last", last); if (onChange) onChange(); });
+        .then(function () { busy = null; store.set("sync.last", last); if (onChange) onChange(); });
+      return busy;
     }
     function pull() {
       if (!has()) return Promise.resolve();
