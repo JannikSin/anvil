@@ -74,8 +74,34 @@
   function profile(store, seed) {
     var mine = store.get("profile.mine", null), base = seed;
     if (mine && typeof mine === "object" && !Array.isArray(mine)) base = merge(merge(seed, mine), { template: false });
-    return merge(base, { training: store.get("profile.training", {}) });
+    var p = merge(base, { training: store.get("profile.training", {}) });
+    return withShared(p, store.get("profile.shared", null));
   }
+  // The shared profile (Mise's, mapped by sync.sharedToAnvil) wins for who the person is: body, phase,
+  // goal, the milestone, and the supplement names and doses. Anvil keeps only WHEN each one is taken.
+  // Without a shared copy the anvil-data base stands, so a phone that never read Mise still has a goal.
+  function withShared(p, sh) {
+    if (!sh || !sh.v) return p;
+    var v = sh.v, out = Object.assign({}, p, { base: Object.assign({}, p.base) });   // never mutate the template
+    if (v.body) out.base.body = v.body;
+    if (v.phase) out.base.phase = v.phase;
+    // the goal card says where it came from, so it says Mise only when Mise's copy carried the goal;
+    // a milestone without a goal drops the old anvil-data goal rather than showing the same target twice
+    if (v.goal || v.milestone) { out.base.goal = v.goal; out.base.milestone = v.milestone; out.base.shared = { at: sh.at }; }
+    if (v.supplements && v.supplements.length) {
+      var own = (p.training.supplements || []), seen = {};
+      var list = own.map(function (s) {
+        var m = v.supplements.filter(function (x) { return x.id === s.id; })[0];
+        seen[s.id] = 1;
+        return m ? Object.assign({}, s, { name: m.name, dose: m.dose || s.dose }) : s;
+      });
+      v.supplements.forEach(function (x) { if (!seen[x.id]) list.push({ id: x.id, name: x.name, dose: x.dose, when: whenOf(x.timing) }); });
+      out.training = Object.assign({}, out.training, { supplements: list });
+    }
+    return out;
+  }
+  // a supplement Mise adds that Anvil has never seen: its time of day from Mise's own words
+  function whenOf(t) { t = String(t || "").toLowerCase(); return /bed|evening|night|dinner/.test(t) ? "evening" : /noon|lunch|afternoon/.test(t) ? "noon" : "morning"; }
   function saveTraining(store, patch) { store.set("profile.training", merge(store.get("profile.training", {}), patch)); }
 
   // ---------- programme gate: P13 and P12, run before anything is drawn ----------
@@ -126,7 +152,7 @@
       .forEach(function (s) {
         Object.keys(s.lifts || {}).forEach(function (lid) {
           var t = s.lifts[lid];
-          if (t && t.key === key && t.w != null) out.push({ date: s.date, w: t.w, r: t.r, note: t.note });
+          if (t && t.key === key && t.w != null) out.push({ date: s.date, w: t.w, r: t.r, note: t.note, why: t.why, held: !!s.recover });
         });
       });
     return out;
@@ -143,7 +169,10 @@
     });
     return hit;
   }
-  function prescribe(l, hist, startLoads) {
+  // why a set fell short of the range, when it was not the weight; read by prescribe
+  var WHY = { grip: "grip giving out", setup: "the machine or setup", time: "time running out" };
+  // rec: recovery(store, date), optional. In a poor week nothing progresses; it never adds weight.
+  function prescribe(l, hist, startLoads, rec) {
     var key = pkey(l);
     if (!hist.length) {
       if (l.load === "bodyweight") return { w: 0, r: l.lo, move: "First time: aim for " + l.lo + " clean reps", first: true };
@@ -152,18 +181,67 @@
       return { w: null, r: l.lo, move: "First time: set the weight once. The app will not guess it", first: true };
     }
     var last = hist[hist.length - 1];
-    var stall = hist.length >= 3 && hist.slice(-3).every(function (h) { return h.w === last.w && h.r === last.r; });
+    // a repeat prescribed in a poor week is not a plateau, so it never counts toward one (Tribunal 10/18)
+    var stall = hist.length >= 3 && hist.slice(-3).every(function (h) { return h.w === last.w && h.r === last.r && !h.held; });
     var p;
-    if (last.r >= l.hi) {
+    var poor = rec && rec.recover;
+    if (poor && !(last.r < l.lo && (WHY[last.why] || (l.inc && last.w - l.inc > 0)))) {
+      // a week of poor recovery: nothing goes up, the lift repeats what it did (David via kenai, 10/18:
+      // these signals only hold or lower a weight, never raise it). A short lift still steps down below.
+      p = { w: last.w, r: last.r, move: "Repeat " + last.w + " x " + last.r + ", recover first: " + rec.why + ". It goes up when the week is better", recover: true };
+    } else if (last.r >= l.hi) {
       if (!l.inc) p = { w: last.w, r: l.hi, move: "Top of the range at bodyweight: slow the lowering or add a light DB" };
       else p = { w: last.w + l.inc, r: l.lo, move: "+" + l.inc + " lb: you hit " + last.r + " at " + last.w + " last time. Back to " + l.lo + " reps" };
+    } else if (last.r < l.lo && WHY[last.why]) {
+      // short for a reason that is not strength (David, 10/18: "grip strength, or my hands were just
+      // sweaty"): the weight was right, so it stays, and the reps go back to the bottom of the range
+      p = { w: last.w, r: l.lo, move: "Same weight: " + last.r + " last time was " + WHY[last.why] + ", not strength. " + l.lo + " reps here" };
+    } else if (last.r < l.lo && l.inc && last.w - l.inc > 0) {
+      // under the bottom of the range: the weight was too heavy for the prescription, so one step
+      // down and back to the bottom of the range (10/17 digest: 75 x 3 used to prefill 75 x 4)
+      p = { w: last.w - l.inc, r: l.lo, move: "-" + l.inc + " lb: " + last.r + " at " + last.w + " is under the " + l.lo + " to " + l.hi + " range. " + l.lo + " reps here" };
     } else {
       p = { w: last.w, r: last.r + 1, move: "Same weight, one more rep than last time (" + last.w + " x " + last.r + ")" };
     }
+    if (poor && !p.recover) p.move += ". Recover first: " + rec.why;
     p.stall = stall;
-    if (stall) p.stallNote = "Same load and reps three times in a row. Make the reps cleaner today; if it holds again, it goes on the week-review list";
+    if (stall) p.stallNote = rec && rec.recover ? "Same load and reps three times in a row, and " + rec.why + ". Recover first; the weight holds"
+      : "Same load and reps three times in a row. Make the reps cleaner today; if it holds again, it goes on the week-review list";
     p.last = last;
     return p;
+  }
+
+  // ---------- a lift's progression chart (David, 10/18: "after about a month show a progression chart") ----------
+  // One series: the top-set weight (reps for a bodyweight lift) by date. The y-axis always starts at
+  // zero (his plot rule), so a 5 lb gain looks like 5 lb, not a cliff. Drawn once the record spans
+  // CHART_DAYS and holds CHART_MIN entries; until then the caller shows the dated list alone.
+  var CHART_DAYS = 28, CHART_MIN = 3;
+  function progressChart(hist, byReps) {
+    var span = hist.length ? daysBetween(hist[0].date, hist[hist.length - 1].date) : 0;
+    if (hist.length < CHART_MIN || span < CHART_DAYS) {
+      return { ready: false, why: "The chart starts once this lift has " + CHART_MIN + " sessions over " + CHART_DAYS + " days (" + hist.length + " so far" + (hist.length > 1 ? ", over " + span + " days" : "") + ")." };
+    }
+    var v = function (e) { return byReps || !e.w ? e.r : e.w; }, unit = byReps || hist.every(function (e) { return !e.w; }) ? "reps" : "lb";
+    var top = Math.max.apply(null, hist.map(v)), step = top <= 30 ? 5 : top <= 100 ? 10 : top <= 300 ? 25 : 50;
+    var ymax = Math.ceil(top / step) * step || step;
+    var W = 320, H = 160, L = 34, R = 12, T = 24, B = 22, pw = W - L - R, ph = H - T - B;
+    var X = function (e) { return L + (span ? daysBetween(hist[0].date, e.date) / span : 0) * pw; };
+    var Y = function (n) { return T + ph - n / ymax * ph; };
+    var g = "";
+    [0, ymax / 2, ymax].forEach(function (t) {
+      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(t) + '" y2="' + Y(t) + '" stroke="#1f2a40" stroke-width="1"/>' +
+        '<text x="' + (L - 6) + '" y="' + (Y(t) + 4) + '" text-anchor="end" fill="#8b95aa" font-size="11">' + (Math.round(t * 10) / 10) + "</text>";
+    });
+    var first = hist[0], last = hist[hist.length - 1];
+    g += '<text x="' + L + '" y="' + (H - 6) + '" fill="#8b95aa" font-size="11">' + label(first.date) + "</text>" +
+      '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end" fill="#8b95aa" font-size="11">' + label(last.date) + "</text>";
+    g += '<polyline fill="none" stroke="#2f6bff" stroke-width="2" stroke-linejoin="round" points="' + hist.map(function (e) { return X(e) + "," + Y(v(e)); }).join(" ") + '"/>';
+    hist.forEach(function (e) {
+      g += '<circle cx="' + X(e) + '" cy="' + Y(v(e)) + '" r="4.5" fill="#2f6bff" stroke="#0c111c" stroke-width="2"><title>' + label(e.date) + ": " + (e.w ? e.w + " x " : "") + e.r + "</title></circle>";
+    });
+    g += '<text x="' + Math.min(X(last), W - R) + '" y="' + (Y(v(last)) - 9) + '" text-anchor="end" fill="#e9edf6" font-size="12" font-weight="600">' + (e2s(last)) + "</text>";
+    function e2s(e) { return (e.w && unit === "lb" ? e.w + " x " : "") + e.r; }
+    return { ready: true, ymin: 0, ymax: ymax, unit: unit, svg: '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Top set by date, ' + unit + ', from zero">' + g + "</svg>" };
   }
 
   // ---------- session time, from the sets and rests actually prescribed (P12, decision 0011) ----------
@@ -186,6 +264,28 @@
       }
     });
     return Math.round(secs / 60);
+  }
+  // ---------- the workout clock (David, 10/18: "an overall stopwatch ... I am behind in workout or ahead
+  // to rest more or less"). Said as what to do, never as behind (P9). Pure: the caller passes now.
+  function pace(s, draft, now, date, P, budget) {
+    if (!draft || !draft.startedAt) return null;
+    var el = Math.max(0, Math.floor((now - draft.startedAt) / 1000)), min = Math.floor(el / 60);
+    var done = s.lifts.filter(function (l) { return draft.lifts[l.id] && draft.lifts[l.id].logged; });
+    var left = s.lifts.filter(function (l) { return done.indexOf(l) === -1; });
+    var clock = min + ":" + pad(el % 60);
+    if (!left.length) return { clock: clock, min: min, line: "All logged. File it.", kind: "done" };
+    // time on the lift in hand counts as progress, up to that lift's own estimate (Tribunal 10/18:
+    // without it, minute 6 of the first lift read as running long and the line swung after every log)
+    var lastAt = draft.startedAt;
+    done.forEach(function (l) { var t = draft.lifts[l.id].at; if (t && t > lastAt) lastAt = t; });
+    var inHand = Math.min(Math.max(0, (now - lastAt) / 60000), estimateMinutes({ lifts: [left[0]] }, date, P));
+    var total = estimateMinutes(s, date, P), rest = Math.max(0, Math.round(estimateMinutes({ lifts: left }, date, P) - inHand));
+    var finish = min + rest, plan = total - rest;   // where the estimate says you should be by now
+    var cut = left.filter(function (l) { return l.cut; })[0];
+    if (finish > budget + 5 && cut) return { clock: clock, min: min, line: "About " + finish + " min at this pace. To finish inside " + budget + ", drop " + cut.name + ".", kind: "tight" };
+    if (min > plan + 5) return { clock: clock, min: min, line: "To land near " + budget + ": start each set when the rest floor is up. About " + finish + " min.", kind: "tight" };
+    if (min < plan - 5) return { clock: clock, min: min, line: "Time in hand: take your full rests. About " + finish + " min.", kind: "ahead" };
+    return { clock: clock, min: min, line: "On plan. About " + finish + " min.", kind: "on" };
   }
   function effort(l, date, P) { return inDeload(date, P) ? "3 to 4 RIR, deload" : (l.effortText || P.effort[l.kind]); }
   function restLabel(l) {
@@ -216,6 +316,52 @@
     var all = store.get("daily", {});
     var keys = Object.keys(all).filter(function (k) { return k < date && all[k][field] != null; }).sort();
     return keys.length ? { date: keys[keys.length - 1], v: all[keys[keys.length - 1]][field] } : null;
+  }
+
+  // ---------- recovery: is a miss the weight, or the week? (plan Step 2A, decision 0019) ----------
+  // Sleep: the check-in's hours, else the Watch's. Short when under 7 hours on 4 or more of the last
+  // 7 nights, with 5 or more known. Resting HR and HRV: the last 7 days' median (one odd day cannot move
+  // it) against the mean of the 28 days before them, beyond one standard deviation (RHR up, HRV down), with 5 of 7 and 14 of 28 known.
+  // Meals wait for Mise's ateToPlan answer: Mise marks only dining-swipe meals eaten, so an inferred
+  // "missed" would be wrong both ways (Tribunal 10/18).
+  // A trend only, never one bad night; it only holds a weight, never raises one (David via kenai,
+  // 10/18: the Watch's sleep is an estimate); and it never decides anything medical (DOCTRINE non-goals).
+  var SHORT_SLEEP = 7;
+  function recovery(store, date) {
+    var all = store.get("daily", {}), vit = store.get("vitals", {});
+    function val(d, f) {
+      var r = all[d] || {}, v = vit[d] || {};
+      var x = f === "sleep" ? (r.sleep != null ? r.sleep : v.sleepHours) : v[f];
+      return typeof x === "number" && isFinite(x) ? x : null;
+    }
+    function span(f, from, n) { var xs = []; for (var i = from; i < from + n; i++) { var x = val(addDays(date, -i), f); if (x != null) xs.push(x); } return xs; }
+    function mean(xs) { return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length; }
+    function median(xs) { var y = xs.slice().sort(function (a, b) { return a - b; }), h = y.length >> 1; return y.length % 2 ? y[h] : (y[h - 1] + y[h]) / 2; }
+    function sd(xs) { var m = mean(xs); return Math.sqrt(mean(xs.map(function (x) { return (x - m) * (x - m); }))); }
+    var why = [];
+    var nights = span("sleep", 0, 7), short = nights.filter(function (h) { return h < SHORT_SLEEP; }).length;
+    if (nights.length >= 5 && short >= 4) why.push("sleep was under " + SHORT_SLEEP + " hours on " + short + " of the last " + nights.length + " nights");
+    [["restingHR", 1, "resting heart rate has run above your usual for a week"], ["hrvMs", -1, "HRV has run below your usual for a week"]].forEach(function (t) {
+      var wk = span(t[0], 0, 7), base = span(t[0], 7, 28);
+      if (wk.length < 5 || base.length < 14) return;
+      if (t[1] * (median(wk) - mean(base)) > sd(base) && sd(base) > 0) why.push(t[2]);
+    });
+    return { recover: why.length > 0, why: why.join(", and "), sleep: nights.length >= 5 && short >= 4 };
+  }
+
+  // ---------- what was trained on a day, for Mise: minutes keyed by kind (plan Step 2B) ----------
+  // {lift: 55, tennis: 60}. A session without the clock counts its planned minutes. Kinds no longer
+  // there are sent as null, so the patch removes them; nothing trained removes the field.
+  function trainedPatch(store, date, P) {
+    var out = {}, n = 0;
+    sessionFiledOn(store, date).filter(function (s) { return Object.keys(s.lifts || {}).some(function (k) { return s.lifts[k].r != null; }); }).forEach(function (s) {
+      var t = P.sessions[s.template], m = s.minutes || (t ? estimateMinutes(t, date, P) : 0);
+      out.lift = (out.lift || 0) + m; n++;
+    });
+    activities(store).filter(function (a) { return a.date === date; }).forEach(function (a) { out[a.kind] = (out[a.kind] || 0) + (+a.minutes || 0); n++; });
+    if (!n) return { trained: null };
+    Object.keys(day(store, date).trained || {}).forEach(function (k) { if (!(k in out)) out[k] = null; });
+    return { trained: out };
   }
 
   // ---------- activities: everything trained is in the record (P5) ----------
@@ -366,16 +512,21 @@
     return { date: date, on: !!rem.on, every: rem.repeatMinutes * 60000, from: atMs(date, "00:00"), until: atMs(addDays(date, 1), "00:00"), items: items };
   }
 
+  function liftLo(P, tid, lid) { var t = P.sessions[tid], l = t && t.lifts.filter(function (x) { return x.id === lid; })[0]; return l ? l.lo : null; }
   // ---------- filing a session: id is the merge key (decision 0007); partial counts (decision 0009) ----------
   function fileSession(store, draft, P) {
     var logged = {};
     Object.keys(draft.lifts || {}).forEach(function (lid) {
       var t = draft.lifts[lid];
-      if (t.logged || (t.note && t.note.trim())) logged[lid] = { key: t.key, w: t.logged ? t.w : null, r: t.logged ? t.r : null, note: t.note || undefined };
+      if (t.logged || (t.note && t.note.trim())) logged[lid] = { key: t.key, w: t.logged ? t.w : null, r: t.logged ? t.r : null, note: t.note || undefined, why: t.logged && WHY[t.why] && t.r != null && t.r < (liftLo(P, draft.template, lid) || Infinity) ? t.why : undefined };
     });
     var all = sessions(store);
     var seq = all.length ? Math.max.apply(null, all.map(function (s) { return s.seq || 0; })) + 1 : 1;
     var rec = { id: draft.id, programme: P.id, template: draft.template, date: draft.date, lifts: logged, seq: seq };
+    // the workout clock: minutes from Start to filing; an hour past the budget-plus-margin is a clock left running, not a session
+    if (draft.startedAt) { var m = Math.round((Date.now() - draft.startedAt) / 60000); if (m > 0 && m <= 240) rec.minutes = m; }
+    // filed in a poor week: its repeats were prescribed, so the stall check skips them
+    if (recovery(store, draft.date).recover) rec.recover = true;
     var i = all.findIndex(function (s) { return s.id === rec.id; });
     if (i >= 0) all[i] = rec; else all.push(rec);
     store.set("sessions", all);
@@ -407,10 +558,10 @@
     dateKey: dateKey, parseKey: parseKey, addDays: addDays, weekday: weekday, weekStart: weekStart, daysBetween: daysBetween,
     label: label, longLabel: longLabel, hm: hm, nightsLabel: nightsLabel, minutesOf: minutesOf, addMinutes: addMinutes, DAYS: DAYS,
     makeStore: makeStore, upsertDay: upsertDay, day: day, uid: uid,
-    profile: profile, saveTraining: saveTraining,
+    profile: profile, withShared: withShared, saveTraining: saveTraining,
     planCheck: planCheck, nextInQueue: nextInQueue, filedFor: filedFor, sessions: sessions,
-    pkey: pkey, history: history, prescribe: prescribe,
-    estimateMinutes: estimateMinutes, liveSets: liveSets, effort: effort, restLabel: restLabel,
+    pkey: pkey, history: history, prescribe: prescribe, progressChart: progressChart,
+    estimateMinutes: estimateMinutes, pace: pace, recovery: recovery, trainedPatch: trainedPatch, WHY: WHY, liveSets: liveSets, effort: effort, restLabel: restLabel,
     inDeload: inDeload, blockWeek: blockWeek, sessionsUntil: sessionsUntil,
     avg7: avg7, lastValue: lastValue, activities: activities, conditioningThisWeek: conditioningThisWeek,
     wallSquatsThisWeek: wallSquatsThisWeek, sessionFiledOn: sessionFiledOn,

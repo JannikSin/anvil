@@ -19,8 +19,27 @@
   C.upsertDay = function (st, date, patch) { var row = rawUpsert(st, date, patch); S.queueDay(date, patch); return row; };
 
   function today() { return C.dateKey(new Date()); }
+  // the day's training for Mise, plus the recovery note when the week called for one (plan Step 2B,
+  // David via kenai 10/18). Anvil's own fields only: never body, phase, goal or calories.
+  function markTrained(date) {
+    var patch = C.trainedPatch(store, date, P), rc = C.recovery(store, date);
+    patch.recovery = patch.trained && rc.recover ? rc.why : null;
+    C.upsertDay(store, date, patch);
+  }
+  // "get more sleep" (David via kenai, 10/18): only when the week's sleep ran short, and said as his own
+  // lights-out time, so the page never shows two bedtimes (phone test 10/18)
+  function sleepNudge(pr, sel) {
+    var rc = C.recovery(store, sel), T = pr.training;
+    if (!rc.sleep || !T.evening || !T.evening.lightsOut) return "";
+    // a night with no clock rule has no lights-out on the card, so none is named here (Tribunal 10/18)
+    if ((T.evening.rulesOn || []).indexOf(C.weekday(sel)) === -1) return '<div class="note live">Sleep has run short this week. No clock rule tonight, but an early night pays back first.</div>';
+    var nx = C.addDays(sel, 1), wd = C.weekday(nx), wake = (wd === 0 || wd === 6 ? T.days.weekend : T.days.weekday).wake;
+    var hrs = Math.round(((C.minutesOf(wake) - C.minutesOf(T.evening.lightsOut) + 1440) % 1440) / 30) / 2;
+    return '<div class="note live">Sleep has run short this week. Tonight, lights out at ' + esc(C.hm(T.evening.lightsOut)) + " on the dot: about " + hrs + " hours before your " + esc(C.hm(wake)) + " wake.</div>";
+  }
   function nowHM() { var d = new Date(); return (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes(); }
-  var state = { sel: today(), extra: false, tab: "day" };
+  // open: lift id -> 1 (the log row) or 2 (the log row and its coaching notes); absent is folded
+  var state = { sel: today(), extra: false, tab: "day", open: {} };
   try { if (sessionStorage.getItem("anvil.v2.tab") === "gym") state.tab = "gym"; } catch (e) {}
   function setTab(t) { state.tab = t; try { sessionStorage.setItem("anvil.v2.tab", t); } catch (e) {} render(); window.scrollTo(0, 0); }
   function prof() { return C.profile(store, SEED); }
@@ -46,6 +65,7 @@
       if (pr.template) h.push(templateNote());
       h.push(plate("Morning", R.weekend ? "weekend times" : "", R.morning, sel, isToday, R.lastFirstLine));
       h.push(plate("Day", "", R.day, sel, isToday).replace("</section>", activitiesHTML(sel) + '<button class="knob" style="width:100%;margin:8px 0 4px" data-act="activity">Something else today: tennis, run, walk</button></section>'));
+      h.push(sleepNudge(pr, sel));
       h.push(plate("Evening", R.rulesTonight ? "" : "no clock rule tonight", R.evening, sel, isToday));
       h.push('<div class="actions"><button class="knob" data-act="week">The week</button><button class="knob" data-act="settings">Settings</button></div>');
     }
@@ -141,42 +161,72 @@
     h += "<h2>Next in the queue <b>about " + mins + " min" + (mins <= budget ? ", inside your " + budget : ", over your " + budget + ": the first cut goes") + "</b></h2>";
     h += '<h3 style="margin:0 0 4px;font-size:22px">' + esc(s.name) + ' <span class="dim" style="font-size:15px;font-weight:400">' + esc(s.focus) + "</span></h3>";
     if (C.inDeload(sel, P)) h += '<div class="note">Deload week: same lifts, same weights, half the sets, 3 to 4 RIR.</div>';
-    h += '<p class="small dim">' + esc(P.warmup) + " " + esc(P.tempo) + "</p>";
-    var startLoads = pr.training.startLoads || {}, anyLogged = false;
+    // Compact by default (David, 10/18: "just looking at it, it should basically just show all the
+    // exercises"). Tap a lift to log it, tap Notes inside for the coaching. The listed order is the
+    // plan; any lift still logs at any time, several at once after the fact, for when a machine is taken.
+    h += '<details class="howto"><summary>Warm-up and tempo</summary><p class="small dim">' + esc(P.warmup) + " " + esc(P.tempo) + "</p></details>";
+    h += '<p class="small dim">Top to bottom is the plan. Machine taken? Do another and log it; any order logs.</p>';
+    // the workout clock: one tap to start, then what to do with the rest of the hour (D0017)
+    var pc = C.pace(s, draft, Date.now(), sel, P, budget);
+    if (pc) h += '<p class="clock" id="clock"><b id="clock-t">' + pc.clock + '</b> <span id="clock-l">' + esc(pc.line) + "</span></p>";
+    else if (sel === today()) h += '<button class="knob clockgo" data-act="clock">Start the workout clock</button>';
+    var startLoads = pr.training.startLoads || {}, anyLogged = false, rec = C.recovery(store, sel);
+    if (rec.recover) h += '<p class="note live">Recover first this week: ' + esc(rec.why) + ". No lift adds weight or reps today: each repeats last time, and one that came up short steps down as usual.</p>";
     s.blocks.forEach(function (b) {
-      h += '<div class="block"><h3 class="bhead">Block ' + b.name + ' <b>' + (b.superset ? "superset" + (b.where ? ", " + esc(b.where) : "") : "alone") + "</b></h3>";
-      if (b.superset) h += '<p class="small">One set of ' + esc(b.lifts[0].name) + ", straight into " + esc(b.lifts[1].name) + ", rest " + C.restLabel(b.lifts[1]).split(" ")[0] + ", repeat." +
-        (C.liveSets(b.lifts[0], sel, P) !== C.liveSets(b.lifts[1], sel, P) ? " The extra sets of the one with more are done alone at the end." : "") + "</p>";
-      if (b.note) h += '<p class="small dim">' + esc(b.note) + "</p>";
-      if (b.filler) h += '<p class="small filler"><b>In the rest:</b> ' + esc(b.filler) + "</p>";
-      b.lifts.forEach(liftCard);
+      h += '<div class="block"><h3 class="bhead">' + b.name + (b.superset ? ' <b>superset' + (b.where ? ", " + esc(b.where) : "") + "</b>" : "") + "</h3>";
+      b.lifts.forEach(function (l, i) { liftCard(l, i === b.lifts.length - 1 ? b : null); });
       h += "</div>";
     });
-    function liftCard(l) {
-      var key = C.pkey(l), rx = C.prescribe(l, C.history(store, key), startLoads);
+    // the block's own coaching (how the superset runs, what fills the rest) sits in the last lift's notes
+    function blockNotes(b, sel) {
+      var x = "";
+      if (b.superset) x += '<p class="small">One set of ' + esc(b.lifts[0].name) + ", straight into " + esc(b.lifts[1].name) + ", rest " + C.restLabel(b.lifts[1]).split(" ")[0] + ", repeat." +
+        (C.liveSets(b.lifts[0], sel, P) !== C.liveSets(b.lifts[1], sel, P) ? " The extra sets of the one with more are done alone at the end." : "") + "</p>";
+      if (b.note) x += '<p class="small dim">' + esc(b.note) + "</p>";
+      if (b.filler) x += '<p class="small filler"><b>In the rest:</b> ' + esc(b.filler) + "</p>";
+      return x;
+    }
+    function liftCard(l, b) {
+      var key = C.pkey(l), rx = C.prescribe(l, C.history(store, key), startLoads, rec);
       var d = draft && draft.lifts[l.id] || {};
       var w = d.w !== undefined ? d.w : rx.w, r = d.r !== undefined ? d.r : rx.r;
       if (d.logged) anyLogged = true;
-      var unit = l.load === "per hand" ? "lb each" : l.load === "added" ? "lb added" : l.load === "bodyweight" ? "bodyweight" : "lb";
-      h += '<div class="lift" id="lift-' + l.id + '"><h3>' + esc(l.name) +
-        (l.main ? ' <span class="tag main">main lift</span>' : "") + (l.cut ? ' <span class="tag cut">first cut</span>' : "") +
-        "</h3>";
-      h += '<div class="rx">' + C.liveSets(l, sel, P) + " x " + l.lo + (l.hi !== l.lo ? "-" + l.hi : "") + (l.side ? " each side" : "") + " · " + esc(C.effort(l, sel, P)) + " · rest " + C.restLabel(l) + "</div>";
-      h += '<div class="setpad">';
-      if (l.load === "bodyweight") h += '<span></span><div class="val">BW<small>bodyweight</small></div><span></span>';
-      else if (w == null) h += '<span></span><input id="w-' + l.id + '" type="number" inputmode="decimal" placeholder="lb" data-act="setw" data-id="' + l.id + '"><span></span>';
-      else h += '<button class="knob" data-act="adj" data-id="' + l.id + '" data-f="w" data-d="-5" aria-label="5 lb less">&#8722;</button><div class="val">' + fmt(w) + '<small>' + unit + '</small></div><button class="knob" data-act="adj" data-id="' + l.id + '" data-f="w" data-d="5" aria-label="5 lb more">+</button>';
-      h += '<button class="knob" data-act="adj" data-id="' + l.id + '" data-f="r" data-d="-1" aria-label="one rep less">&#8722;</button><div class="val">' + r + '<small>reps, top set</small></div><button class="knob" data-act="adj" data-id="' + l.id + '" data-f="r" data-d="1" aria-label="one rep more">+</button></div>';
-      h += '<div class="move">' + esc(rx.move) + "</div>";
-      if (rx.stall) h += '<div class="note caution">' + esc(rx.stallNote) + "</div>";
-      h += '<div class="strike"><button class="knob ' + (d.logged ? "logged" : "arc") + '" data-act="log" data-id="' + l.id + '"' + (w == null && l.load !== "bodyweight" ? " disabled" : "") + ">" +
-        (d.logged ? "Logged " + (l.load === "bodyweight" ? "" : fmt(d.w) + " x ") + d.r + " · tap to undo" : "Log top set") + '</button><button class="knob" data-act="rest" data-id="' + l.id + '">Rest ' + C.restLabel(l).split(" ")[0] + "</button></div>";
-      h += '<p class="cue"><b>Cue:</b> ' + esc(l.cue) + "</p>";
-      if (l.why) h += '<p class="why">' + esc(l.why) + "</p>";
-      h += '<details class="src"><summary>Source</summary>' + esc(l.source.who) + "</details>";
-      var ln = C.lastNote(store, C.pkey(l));
-      if (ln) h += '<p class="lastnote"><span>Your note, ' + esc(C.label(ln.date)) + ":</span> " + esc(ln.note) + "</p>";
-      h += '<textarea id="note-' + l.id + '" data-act="note" data-id="' + l.id + '" placeholder="Note: a form question, a concern, keep or swap. It shows here next time.">' + esc(d.note || "") + "</textarea>";
+      var bw = l.load === "bodyweight";
+      var unit = l.load === "per hand" ? "lb each" : l.load === "added" ? "lb added" : "lb";
+      var open = state.open[l.id], ln = C.lastNote(store, key);
+      var rxs = C.liveSets(l, sel, P) + " x " + l.lo + (l.hi !== l.lo ? "-" + l.hi : "") + (l.side ? " each side" : "");
+      var shown = d.logged ? "&#10003; " + (bw ? "" : fmt(d.w) + " x ") + d.r : (bw ? "BW" : w == null ? "set weight" : fmt(w) + " " + unit);
+      h += '<div class="lift' + (open ? " open" : "") + (d.logged ? " done" : "") + '" id="lift-' + l.id + '">';
+      h += '<button class="lifthead" data-act="open" data-id="' + l.id + '" aria-expanded="' + !!open + '"><span class="tick">&#10003;</span><span class="name">' + esc(l.name) +
+        (l.main ? ' <span class="tag main">main</span>' : "") + (l.cut ? ' <span class="tag cut">first cut</span>' : "") +
+        '<small>' + rxs + '</small></span><span class="shown">' + shown + "</span></button>";
+      if (open) {
+        h += '<div class="setpad">';
+        if (bw) h += '<div class="val">BW<small>bodyweight</small></div>';
+        else h += '<label class="val"><input id="w-' + l.id + '" type="number" inputmode="decimal" step="any" placeholder="lb" data-act="setw" data-id="' + l.id + '" value="' + fmt(w) + '"><small>' + unit + "</small></label>";
+        h += '<label class="val"><input id="r-' + l.id + '" type="number" inputmode="numeric" placeholder="reps" data-act="setr" data-id="' + l.id + '" value="' + (r == null ? "" : r) + '"><small>reps, top set</small></label>';
+        h += '<button class="knob ' + (d.logged ? "logged" : "arc") + '" data-act="log" data-id="' + l.id + '">' + (d.logged ? "Logged<small>tap to undo</small>" : "Log") + "</button></div>";
+        h += '<div class="move">' + esc(rx.move) + "</div>";
+        if (rx.stall) h += '<div class="note caution">' + esc(rx.stallNote) + "</div>";
+        // short of the range: say why, and the next prescription reads it (David, 10/18: grip, not core)
+        if (d.logged && d.r != null && d.r < l.lo) {
+          h += '<div class="whyshort"><p class="small dim">Short of ' + l.lo + "? Leave it blank if the weight was too heavy (it steps down). If it was something else:</p>";
+          Object.keys(WHY_LABEL).forEach(function (k) { h += '<button class="knob' + (d.why === k ? " arc" : "") + '" data-act="why" data-id="' + l.id + '" data-why="' + k + '" aria-pressed="' + (d.why === k) + '">' + WHY_LABEL[k] + "</button>"; });
+          h += "</div>";
+        }
+        if (ln) h += '<p class="lastnote"><span>Your note, ' + esc(C.label(ln.date)) + ":</span> " + esc(ln.note) + "</p>";
+        h += '<div class="strike"><button class="knob" data-act="notes" data-id="' + l.id + '" aria-expanded="' + (open === 2) + '">' + (open === 2 ? "Hide notes" : "Notes") + "</button>" +
+          '<button class="knob" data-act="rest" data-id="' + l.id + '">Rest ' + C.restLabel(l).split(" ")[0] + "</button></div>";
+        if (open === 2) {
+          h += '<div class="coach"><div class="rx">' + esc(C.effort(l, sel, P)) + " · rest " + C.restLabel(l) + "</div>";
+          h += '<p class="cue"><b>Cue:</b> ' + esc(l.cue) + "</p>";
+          if (l.why) h += '<p class="why">' + esc(l.why) + "</p>";
+          if (b) h += blockNotes(b, sel);
+          h += historyHTML(l, C.history(store, key));
+          h += '<details class="src"><summary>Source</summary>' + esc(l.source.who) + "</details>";
+          h += '<textarea id="note-' + l.id + '" data-act="note" data-id="' + l.id + '" placeholder="Note: a form question, a concern, keep or swap. It shows here next time.">' + esc(d.note || "") + "</textarea></div>";
+        }
+      }
       h += "</div>";
     }
     var kind = tid.split("-")[0];
@@ -191,18 +241,30 @@
     return h + "</section>";
   }
 
+  // ---------------------------------------------------------------- a lift's history: the record, then the chart once there is a month of it
+  function historyHTML(l, hist) {
+    if (!hist.length) return "";
+    var c = C.progressChart(hist, l.load === "bodyweight");
+    var x = '<div class="hist"><h4>History</h4>';
+    if (c.ready) x += c.svg;
+    else x += '<p class="small dim">' + esc(c.why) + "</p>";
+    x += '<p class="small">' + hist.slice(-6).reverse().map(function (e) { return esc(C.label(e.date)) + " " + (l.load === "bodyweight" ? "" : fmt(e.w) + " x ") + e.r; }).join(" · ") + "</p>";
+    return x + "</div>";
+  }
+
   // ---------------------------------------------------------------- draft door: synchronous, every change
   function draftFor(sel) {
     var d = store.get("draft", null);
     if (d && d.date === sel) return d;
     return { id: C.uid(), date: sel, template: C.nextInQueue(store, P), lifts: {} };
   }
+  var WHY_LABEL = { grip: "Grip", setup: "Machine or setup", time: "Out of time" };
   function liftById(tid, id) { return P.sessions[tid].lifts.filter(function (l) { return l.id === id; })[0]; }
   function touchLift(id, fn) {
     var d = draftFor(state.sel), l = liftById(d.template, id);
     var cur = d.lifts[id];
     if (!cur) {
-      var rx = C.prescribe(l, C.history(store, C.pkey(l)), prof().training.startLoads || {});
+      var rx = C.prescribe(l, C.history(store, C.pkey(l)), prof().training.startLoads || {}, C.recovery(store, state.sel));
       cur = { key: C.pkey(l), w: rx.w, r: rx.r };
     }
     fn(cur, l);
@@ -228,22 +290,31 @@
     if (a === "gotosession") { setTab("gym"); return; }
     if (a === "tab") { setTab(b.dataset.tab); return; }
     if (a === "activity") { openActivity(sel, b.dataset.key === "conditioning"); return; }
-    if (a === "unactivity") { store.set("activities", C.activities(store).filter(function (x) { return x.id !== b.dataset.id; })); S.queueActivity(b.dataset.id, true); render(); return; }
+    if (a === "unactivity") { var gone = C.activities(store).filter(function (x) { return x.id === b.dataset.id; })[0]; store.set("activities", C.activities(store).filter(function (x) { return x.id !== b.dataset.id; })); S.queueActivity(b.dataset.id, true); if (gone) markTrained(gone.date); render(); return; }
     if (a === "mobility") { openCore(sel, "mobility"); return; }
     if (a === "core") { openCore(sel); return; }
     if (a === "extra") { state.extra = true; render(); return; }
-    if (a === "adj") {
-      touchLift(b.dataset.id, function (cur) {
-        var dlt = +b.dataset.d;
-        if (b.dataset.f === "w") cur.w = Math.max(0, (cur.w || 0) + dlt); else cur.r = Math.max(0, (cur.r || 0) + dlt);
-        cur.logged = false;
-      });
-      render(); return;
-    }
+    if (a === "open") { var id0 = b.dataset.id; if (state.open[id0]) delete state.open[id0]; else state.open[id0] = 1; render(); return; }
+    if (a === "notes") { state.open[b.dataset.id] = state.open[b.dataset.id] === 2 ? 1 : 2; render(); return; }
     if (a === "log") {
-      touchLift(b.dataset.id, function (cur, l) { if (l.load === "bodyweight" && cur.w == null) cur.w = 0; cur.logged = !cur.logged; });
+      // LOG files what the boxes show, read straight from them, so a number typed and never blurred still counts
+      var lid = b.dataset.id, wi = document.getElementById("w-" + lid), ri = document.getElementById("r-" + lid), missing = null;
+      function num(i) { return i && i.value !== "" && isFinite(+i.value) ? +i.value : null; }
+      touchLift(lid, function (cur, l) {
+        if (wi) cur.w = num(wi);
+        if (ri) cur.r = num(ri);
+        if (l.load === "bodyweight" && cur.w == null) cur.w = 0;
+        if (!cur.logged && (cur.w == null || cur.r == null)) { missing = cur.w == null ? wi : ri; return; }
+        cur.logged = !cur.logged;
+        cur.at = cur.logged ? Date.now() : undefined;   // the workout clock counts from the last log
+      });
+      if (missing) { missing.focus(); return; }
+      var lg = store.get("draft", null).lifts[lid], ll = liftById(store.get("draft", null).template, lid);
+      if (lg.logged && !(lg.r < ll.lo)) delete state.open[lid];   // logged folds back into the list; short of the range stays open to ask why
       render(); return;
     }
+    if (a === "why") { var k = b.dataset.why; touchLift(b.dataset.id, function (cur) { cur.why = cur.why === k ? undefined : k; }); render(); return; }
+    if (a === "clock") { var dc = draftFor(sel); if (!dc.startedAt) dc.startedAt = Date.now(); store.set("draft", dc); render(); return; }
     if (a === "rest") {
       var d0 = store.get("draft", null), tid = d0 && d0.date === sel ? d0.template : C.nextInQueue(store, P), l = liftById(tid, b.dataset.id);
       store.set("timer", { name: l.name, start: Date.now(), secs: l.rest, pair: !!l.pair }); renderDock(); return;
@@ -251,7 +322,7 @@
     if (a === "file") {
       var dd = store.get("draft", null);
       if (!dd) return;
-      var rec = C.fileSession(store, dd, P); S.queueSession(rec.id); state.extra = false; render(); return;
+      var rec = C.fileSession(store, dd, P); S.queueSession(rec.id); markTrained(rec.date); state.extra = false; render(); return;
     }
     if (a === "week") { openWeek(); return; }
     if (a === "settings") { openSettings(); return; }
@@ -260,11 +331,12 @@
     var t = e.target, a = t.dataset && t.dataset.act;
     if (a === "firstline") { C.upsertDay(store, state.sel, { routine: { firstLine: t.value || null } }); pushSync(false); var row = t.closest(".row"); if (row) row.classList.toggle("done", !!t.value.trim()); }
     if (a === "note") touchLift(t.dataset.id, function (cur) { cur.note = t.value; });
+    // typed numbers land in the draft on every keystroke (nothing logged lives only in memory)
+    if (a === "setw" || a === "setr") touchLift(t.dataset.id, function (cur) { var f = a === "setw" ? "w" : "r"; cur[f] = t.value === "" ? null : +t.value; });
   });
   app.addEventListener("change", function (e) {
     var t = e.target, a = t.dataset && t.dataset.act;
     if (a === "waist") { C.upsertDay(store, state.sel, { waist: t.value === "" ? null : +t.value }); render(); }
-    if (a === "setw" && t.value !== "") { touchLift(t.dataset.id, function (cur) { cur.w = +t.value; }); render(); }
   });
 
   // ---------------------------------------------------------------- the check-in: three fields, once a day (P6)
@@ -324,6 +396,7 @@
         xs.push(act);
         store.set("activities", xs);
         S.queueActivity(act.id);
+        markTrained(date);
       }
       sheet.close(); render();
     };
@@ -423,13 +496,28 @@
   }
   function stopCoreLoop() { if (coreLoop) { clearInterval(coreLoop); coreLoop = null; } holdScreen(false); }
 
+  // The goal card: the next milestone, then the goal it leads to, from the shared profile when this
+  // phone has read it. Counted in sessions between now and then, never as distance still to cover (P9).
+  function goalHTML(pr, t) {
+    var g = pr.base.goal, ms = pr.base.milestone, n = pr.training.sessionsIntent, x = "";
+    if (ms && ms.date) {
+      x += "<p class='small'><b>Next: " + ms.target + " " + esc(ms.unit) + (ms.noFatGain ? ", lean" : "") + "</b>, by " + esc(C.longLabel(ms.date)) + (ms.dateFlexible ? " (the date can move)" : "") +
+        ". Between today and then: about " + C.sessionsUntil(t, ms.date, n) + " sessions at " + n + " a week.</p>";
+      if (ms.checkpoint) x += "<p class='small dim'>At " + ms.target + ": " + esc(ms.checkpoint.replace(/^at \d+:\s*/i, "")) + ".</p>";
+    }
+    if (g && g.what) x += "<p class='small'>" + (ms && ms.date ? "Then: " : "") + esc(g.what) + (g.date ? ", by " + esc(C.longLabel(g.date)) + ". Between today and then: about " + C.sessionsUntil(t, g.date, n) + " sessions at " + n + " a week" : "") + (g.note ? ". " + esc(g.note.charAt(0).toUpperCase() + g.note.slice(1)) : "") + ".</p>";
+    if (!x) return "<p class='small dim'>No goal on this phone yet. It comes with your profile.</p>";
+    var sh = pr.base.shared;
+    return x + "<p class='small dim'>" + (sh ? "From your profile in Mise, read " + esc(C.label(C.dateKey(new Date(sh.at)))) + " " + esc(C.hm(new Date(sh.at).toTimeString().slice(0, 5))) : "From this phone's copy of your Anvil profile") + ".</p>";
+  }
+
   // ---------------------------------------------------------------- the week: queue, plan check, the dated goal
   function openWeek() {
     var pr = prof(), sel = state.sel, t = today(), ws = C.weekStart(sel), we = C.addDays(ws, 6);
     var next = C.nextInQueue(store, P), filed = C.filedFor(store, P);
     var thisWeek = filed.filter(function (s) { return s.date >= ws && s.date <= we; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
     var check = C.planCheck(P, pr.training.sessionsIntent);
-    var g = pr.base.goal, a7 = C.avg7(store, sel), a7p = C.avg7(store, C.addDays(sel, -7));
+    var a7 = C.avg7(store, sel), a7p = C.avg7(store, C.addDays(sel, -7));
     var h = "<h2>The week</h2><p class='dim small'>" + esc(C.label(ws)) + " to " + esc(C.label(we)) + "</p>";
     h += "<h3>The queue</h3><table>" + P.queue.map(function (q) {
       return "<tr><td>" + esc(P.sessions[q].name) + "</td><td class='dim'>" + esc(P.sessions[q].focus) + "</td><td>" + (q === next ? "<b style='color:var(--arc)'>next</b>" : "") + "</td></tr>";
@@ -441,9 +529,7 @@
       check.groups.map(function (gr) { return "<tr><td>" + esc(gr) + "</td><td>" + check.sets[gr] + "</td></tr>"; }).join("") + "</table>";
     h += "<p class='small'>The week is " + pr.training.sessionsIntent + " sessions. No set is dropped for a shorter week: a missed day is gone, and the next session is the next in the queue, in full.</p>";
     h += "<p class='small'>Plus one conditioning session, a Core Session every day, and mobility on " + P.mobility.days.map(function (d) { return C.DAYS[d]; }).join(", ") + ".</p>";
-    h += "<h3>The goal</h3>" + (g && g.what && g.date
-      ? "<p class='small'>" + esc(g.what) + ", by " + esc(C.longLabel(g.date)) + ". Between today and then: about " + C.sessionsUntil(t, g.date, pr.training.sessionsIntent) + " sessions at " + pr.training.sessionsIntent + " a week.</p>"
-      : "<p class='small dim'>No goal on this phone yet. It comes with your profile from anvil-data.</p>");
+    h += "<h3>The goal</h3>" + goalHTML(pr, t);
     h += "<p class='small'>7-day average weight: " + (a7 != null ? "<b>" + a7 + " lb</b>" + (a7p != null ? ", the week before " + a7p : "") : "no weigh-ins yet") + ". Waist: " + (function () { var w = C.lastValue(store, C.addDays(sel, 1), "waist"); return w ? w.v + " in on " + C.label(w.date) : "measured on Sundays"; })() + ".</p>";
     if ((pr.training.strengthGoals || []).length) h += "<table>" + pr.training.strengthGoals.map(function (x) { return "<tr><td>" + esc(x.lift) + "</td><td class='dim'>now " + esc(x.now) + "</td><td>" + esc(x.goal) + "</td></tr>"; }).join("") + "</table>";
     h += "<h3>Dates</h3><table>" + P.reviews.filter(function (r) { return r.date >= C.addDays(t, -1); }).map(function (r) { return "<tr><td>" + esc(C.label(r.date)) + "</td><td>" + esc(r.what) + "</td></tr>"; }).join("") + "</table>";
@@ -569,8 +655,18 @@
 
   // ---------------------------------------------------------------- boot
   var lastMinute = nowHM();
+  // the workout clock ticks in place, without a full render (a full render would close the keyboard)
+  function renderClock() {
+    var el = document.getElementById("clock-t"), d = store.get("draft", null);
+    if (!el || !d || !d.startedAt || !P.sessions[d.template]) return;
+    var pc = C.pace(P.sessions[d.template], d, Date.now(), d.date, P, prof().training.sessionMinutes);
+    if (!pc) return;
+    el.textContent = pc.clock;
+    var ln = document.getElementById("clock-l"); if (ln && ln.textContent !== pc.line) ln.textContent = pc.line;
+  }
   setInterval(function () {
     renderDock();
+    renderClock();
     if (nowHM() !== lastMinute) {
       lastMinute = nowHM();
       remind();
@@ -586,7 +682,7 @@
     // what was logged then was recorded then: filed under its own date AND queued for sync, so the
     // pull below cannot drop it (Tribunal 10/17: it used to file locally and then lose it)
     var stale = C.fileStaleDraft(store, t, P);
-    if (stale) S.queueSession(stale.id);
+    if (stale) { S.queueSession(stale.id); markTrained(stale.date); }
     render();
     S.pull();
     // the check-in opens itself on the first open of each calendar day, on every device (P6)

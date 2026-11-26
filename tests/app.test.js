@@ -83,10 +83,10 @@ test("the main lift of each day is done alone (panel 10/16: the rest is what mak
 
 test("no day has two vertical pulls; Pull A is the pulldown, Pull B the pull-up, no 'or'", () => {
   const names = (id) => P.sessions[id].lifts.map((l) => l.name);
-  assert.ok(names("pull-a").includes("Lat Pulldown"));
+  assert.ok(names("pull-a").includes("Cable Lat Pulldown"));
   assert.ok(!names("pull-a").includes("Weighted Pull-up"));
   assert.ok(names("pull-b").includes("Weighted Pull-up"));
-  assert.ok(!names("pull-b").includes("Lat Pulldown"));
+  assert.ok(!names("pull-b").some((n) => /Lat Pulldown/.test(n)));
   for (const s of Object.values(P.sessions))
     for (const l of s.lifts) assert.ok(!/pull-up or|or lat pulldown/i.test(l.name), l.name);
 });
@@ -459,6 +459,317 @@ test("with no token the pull does nothing and the template stays in use", async 
     await Y.make(store, P, null).pull();
     assert.equal(called, false);
     assert.equal(C.profile(store, TEMPLATE).template, true);
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+  }
+});
+
+test("a top set under the range steps the weight down to the bottom of the range; in range adds a rep", () => {
+  const l = P.sessions["push-a"].lifts.find((x) => x.progressKey === "incline-db-press");
+  const under = C.prescribe(l, [{ date: "2026-10-13", w: 75, r: 3 }], {});
+  assert.deepEqual([under.w, under.r], [70, l.lo]);
+  const inRange = C.prescribe(l, [{ date: "2026-10-13", w: 75, r: 7 }], {});
+  assert.deepEqual([inRange.w, inRange.r], [75, 8]);
+  const top = C.prescribe(l, [{ date: "2026-10-13", w: 75, r: l.hi }], {});
+  assert.deepEqual([top.w, top.r], [80, l.lo]);
+});
+
+test("the gym tab (David 10/18): typed numbers, no plus/minus, a Rest button that LOG never starts", () => {
+  const src = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.ok(!/data-act="adj"/.test(src), "no stepper buttons on a lift");
+  assert.ok(/data-act="setr"/.test(src) && /data-act="setw"/.test(src), "weight and reps are typed boxes");
+  assert.ok(/'<button class="knob" data-act="rest"/.test(src), "a Rest button on the lift, not behind Settings");
+  const logBranch = src.slice(src.indexOf('if (a === "log")'), src.indexOf('if (a === "rest")'));
+  assert.ok(!/store\.set\("timer"/.test(logBranch), "LOG never starts the timer");
+});
+
+test("a lift's chart waits for a month and three sessions, and its y-axis starts at zero", () => {
+  const h = [{ date: "2026-10-01", w: 100, r: 8 }, { date: "2026-10-15", w: 100, r: 9 }];
+  assert.equal(C.progressChart(h).ready, false);
+  assert.equal(C.progressChart(h.concat([{ date: "2026-10-20", w: 105, r: 6 }])).ready, false, "under 28 days");
+  const c = C.progressChart(h.concat([{ date: "2026-10-29", w: 105, r: 6 }]));
+  assert.ok(c.ready);
+  assert.equal(c.ymin, 0);
+  assert.ok(c.ymax >= 105);
+  assert.ok(/>0<\/text>/.test(c.svg), "the zero tick is drawn");
+  const bw = C.progressChart([{ date: "2026-09-01", w: 0, r: 8 }, { date: "2026-09-15", w: 0, r: 10 }, { date: "2026-10-01", w: 0, r: 12 }], true);
+  assert.equal(bw.unit, "reps");
+});
+
+test("sessions from before the block feed a lift's history without moving the queue", () => {
+  const { store } = memStore();
+  const old = { date: "2026-08-25", templateId: "lower-a", id: "29605187", exercises: [{ name: "Back Squat", sets: [{ weight: 235, reps: 5 }] }] };
+  store.set("sessions", [Y.sessionToLocal(old, P)]);
+  assert.equal(C.nextInQueue(store, P), P.queue[0]);
+  assert.deepEqual(C.history(store, "back-squat").map((e) => [e.w, e.r]), [[235, 5]]);
+});
+
+test("short of the range for grip, setup or time holds the weight; the reason survives filing and sync (David 10/18)", () => {
+  const l = P.sessions["pull-a"].lifts.find((x) => x.progressKey === "cable-row");
+  const grip = C.prescribe(l, [{ date: "2026-10-18", w: 200, r: 4, why: "grip" }], {});
+  assert.deepEqual([grip.w, grip.r], [200, l.lo]);
+  assert.match(grip.move, /grip/);
+  const heavy = C.prescribe(l, [{ date: "2026-10-18", w: 200, r: 4 }], {});
+  assert.deepEqual([heavy.w, heavy.r], [195, l.lo]);
+  const hlr = P.sessions["pull-a"].lifts.find((x) => x.progressKey === "hanging-leg-raise");
+  assert.equal(C.prescribe(hlr, [{ date: "2026-10-18", w: 0, r: 2, why: "grip" }], {}).r, hlr.lo);
+  assert.match(hlr.cue, /angled grips/);
+
+  const { store } = memStore();
+  const draft = { id: "d1", date: "2026-10-18", template: "pull-a", startedAt: Date.now() - 52 * 60000,
+    lifts: { "pull-a-cable-row": { key: "cable-row", w: 200, r: 4, logged: true, why: "grip" }, "pull-a-face-pull": { key: "face-pull", w: 47.5, r: 8, logged: true, why: "bogus" } } };
+  const rec = C.fileSession(store, draft, P);
+  assert.equal(rec.lifts["pull-a-cable-row"].why, "grip");
+  assert.equal(rec.lifts["pull-a-face-pull"].why, undefined, "only known reasons are kept");
+  const inRange = C.fileSession(memStore().store, { id: "d2", date: "2026-10-18", template: "pull-a", lifts: { "pull-a-cable-row": { key: "cable-row", w: 200, r: 8, logged: true, why: "grip" } } }, P);
+  assert.equal(inRange.lifts["pull-a-cable-row"].why, undefined, "a reason is kept only for a set short of the range");
+  assert.equal(rec.minutes, 52);
+  const remote = Y.sessionToRemote(rec, P);
+  assert.equal(remote.minutes, 52);
+  assert.equal(remote.exercises.find((e) => e.name === "Cable Row").why, "grip");
+  const back = Y.sessionToLocal(remote, P);
+  assert.equal(back.lifts["pull-a-cable-row"].why, "grip");
+  assert.equal(back.minutes, 52);
+  assert.equal(C.history(store, "cable-row")[0].why, "grip");
+});
+
+test("the workout clock says what to do, never that he is behind (P9), and offers the first cut when the hour is tight", () => {
+  const s = P.sessions["pull-a"], t0 = Date.parse("2026-10-18T16:00:00");
+  assert.equal(C.pace(s, { lifts: {} }, t0, "2026-10-18", P, 60), null, "no clock until Start");
+  const d = { startedAt: t0, lifts: {} };
+  const lines = [];
+  for (const min of [0, 10, 30, 50, 70, 95]) {
+    for (const n of [0, 2, 4, 6]) {
+      const lifts = {};
+      s.lifts.slice(0, n).forEach((l) => { lifts[l.id] = { logged: true }; });
+      const p = C.pace(s, { ...d, lifts }, t0 + min * 60000 + 5000, "2026-10-18", P, 60);
+      assert.match(p.clock, /^\d+:\d\d$/);
+      lines.push(p.line);
+    }
+  }
+  for (const ln of lines) assert.doesNotMatch(ln, /behind|late|missed|fail|slow/i);
+  const tight = C.pace(s, { ...d, lifts: { [s.lifts[0].id]: { logged: true, at: t0 + 30 * 60000 } } }, t0 + 50 * 60000, "2026-10-18", P, 60);
+  assert.equal(tight.kind, "tight");
+  assert.match(tight.line, /drop Hammer Curl/);
+  const ahead = C.pace(s, { ...d, lifts: { [s.lifts[0].id]: { logged: true }, [s.lifts[1].id]: { logged: true }, [s.lifts[2].id]: { logged: true } } }, t0 + 5 * 60000, "2026-10-18", P, 60);
+  assert.equal(ahead.kind, "ahead");
+  // minutes spent on the lift in hand are progress, not lateness (Tribunal 10/18)
+  for (const m of [3, 6, 9]) assert.equal(C.pace(s, { ...d, lifts: {} }, t0 + m * 60000, "2026-10-18", P, 60).kind, "on", "minute " + m + " of the first lift");
+  const all = {}; s.lifts.forEach((l) => { all[l.id] = { logged: true }; });
+  assert.equal(C.pace(s, { ...d, lifts: all }, t0 + 40 * 60000, "2026-10-18", P, 60).kind, "done");
+});
+
+// ---------- the shared profile (plan 10/18, polaris + monolith): Mise owns it, Anvil reads it
+const SHARED = {
+  body: { sex: "m", age: 20, heightIn: 73, weightLb: 192.6, goalWeightLb: 215 },
+  phase: "gain",
+  macros: { calories: 3700, protein: 190 },
+  base: {
+    goal: { what: "lean gain", target: 215, unit: "lb", date: null, note: "eventual, spring or later, not a deadline" },
+    milestone: { target: 200, unit: "lb", date: "2026-12-30", dateFlexible: true, noFatGain: true, checkpoint: "at 200: judge how much was muscle and how much fat, then hold 200 and recomp, or keep a slow gain" },
+  },
+  supplementPlan: [
+    { id: "creatine", name: "Creatine monohydrate", dose: "5g", timing: "anytime, in the smoothie" },
+    { id: "magnesium", name: "Magnesium glycinate", dose: "200mg", timing: "30 to 60 min before bed" },
+    { id: "zinc", name: "Zinc", dose: "15mg", timing: "with dinner" },
+  ],
+};
+
+test("Anvil never writes the shared profile: the one write path refuses it", async () => {
+  const MISE = { owner: "JannikSin", repo: "mise-data" }, ANVIL = { owner: "JannikSin", repo: "anvil-data" };
+  assert.equal(Y.writable(MISE, "profile/targets.json"), false);
+  assert.equal(Y.writable(MISE, "fitness/targets.json"), false);
+  assert.equal(Y.writable(MISE, "profiles/elliot/profile/targets.json"), false);
+  assert.equal(Y.writable(MISE, "profiles.json"), true, "only the profile files are refused, by name");
+  assert.equal(Y.writable(MISE, "fitness/daily.json"), true);
+  assert.equal(Y.writable(ANVIL, "profile.json"), true);
+  assert.equal(Y.sharedPath("david"), "profile/targets.json");
+  assert.equal(Y.sharedPath(undefined), "profile/targets.json");
+  assert.equal(Y.sharedPath("elliot"), "profiles/elliot/profile/targets.json");
+});
+
+test("the shared profile is mapped field by field: no calorie number reaches Anvil, Anvil keeps the when", () => {
+  const v = Y.sharedToAnvil(SHARED);
+  assert.equal(JSON.stringify(v).includes("3700"), false, "macros never mapped");
+  assert.equal(JSON.stringify(v).includes("calories"), false);
+  assert.equal(v.milestone.target, 200);
+  assert.equal(v.goal.date, null);
+  assert.equal(Y.isShared(SHARED), true);
+  assert.equal(Y.isShared([1]), false);
+  assert.equal(Y.isShared({ macros: {} }), false);
+  const { store } = memStore();
+  store.set("profile.mine", { training: { supplements: [
+    { id: "creatine", name: "Creatine", dose: "5 g", when: "morning" },
+    { id: "caffeine", name: "Caffeine", dose: "100 mg", when: "noon" },
+    { id: "magnesium", name: "Magnesium", dose: "200 mg", when: "evening" },
+  ] }, base: { goal: { what: "Old goal", date: "2026-12-30" } } });
+  assert.equal(C.profile(store, TEMPLATE).base.goal.what, "Old goal", "no shared copy: the anvil-data base stands");
+  store.set("profile.shared", { at: 1, v: Y.sharedToAnvil({ body: SHARED.body, phase: "gain" }) });
+  assert.equal(C.profile(store, TEMPLATE).base.goal.what, "Old goal", "a shared copy with no goal yet: the anvil-data goal stands");
+  assert.equal(C.profile(store, TEMPLATE).base.shared, undefined, "and the card does not credit Mise for it");
+  store.set("profile.shared", { at: 1, v: Y.sharedToAnvil({ body: SHARED.body, base: { milestone: SHARED.base.milestone } }) });
+  assert.equal(C.profile(store, TEMPLATE).base.goal, null, "a milestone alone replaces the old goal, never shown twice");
+  store.set("profile.shared", { at: 1, v });
+  const p = C.profile(store, TEMPLATE);
+  assert.equal(p.base.milestone.target, 200);
+  assert.match(p.base.goal.what, /215/);
+  assert.equal(p.base.phase, "gain");
+  const sup = Object.fromEntries(p.training.supplements.map((s) => [s.id, s]));
+  assert.equal(sup.creatine.name, "Creatine monohydrate");
+  assert.equal(sup.creatine.when, "morning", "Anvil keeps when");
+  assert.equal(sup.caffeine.when, "noon", "Anvil's own row stays until Mise lists it");
+  assert.equal(sup.zinc.when, "evening", "a new one takes its time of day from Mise's words");
+});
+
+test("the shared read: a 404 falls back to the mirror, a bad file or an error keeps the last copy, the record still syncs", async () => {
+  const { store } = memStore();
+  const files = {
+    "mise-data/fitness/daily.json": { days: [] }, "anvil-data/workouts.json": { sessions: [] }, "anvil-data/activities.json": { activities: [] },
+    "anvil-data/profile.json": { training: {}, base: {} }, "mise-data/fitness/targets.json": SHARED,
+  };
+  const status = { "mise-data/profile/targets.json": 404 };
+  globalThis.localStorage = { getItem: (k) => (k === "anvil.pat" ? "t" : null) };
+  globalThis.fetch = async (url, opt) => {
+    if (opt && opt.method === "PUT") throw new Error("no writes in this test");
+    const m = /repos\/JannikSin\/([^/]+)\/contents\/([^?]+)/.exec(url), key = `${m[1]}/${m[2]}`;
+    const st = status[key] || (key in files ? 200 : 404);
+    if (st !== 200) return { ok: false, status: st, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ content: Buffer.from(JSON.stringify(files[key])).toString("base64"), sha: "s" }) };
+  };
+  try {
+    const S = Y.make(store, P, null);
+    await S.pull();
+    assert.equal(C.profile(store, TEMPLATE).base.milestone.target, 200, "404 at the root: the mirror is read");
+    files["mise-data/fitness/targets.json"] = { nonsense: true };
+    await S.pull();
+    assert.equal(C.profile(store, TEMPLATE).base.milestone.target, 200, "a file that is not a profile keeps the last copy");
+    status["mise-data/fitness/targets.json"] = 500;
+    await S.pull();
+    assert.equal(C.profile(store, TEMPLATE).base.milestone.target, 200, "an error keeps the last copy");
+    assert.equal(store.get("sync.last", {}).ok, true, "the record's sync never fails on the shared profile");
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+  }
+});
+
+// v52 (plan Step 2A and 2B, David via kenai 10/18): short sleep and the heart trend only hold or lower
+// a weight; the day's training goes to Mise keyed by kind. Meals wait for Mise's ateToPlan.
+function daysBack(n, from = "2026-10-18") { return C.addDays(from, -n); }
+test("recovery: a week of short sleep or a heart trend says recover first; one bad night does not", () => {
+  const { store } = memStore();
+  const set = (daily, vitals = {}, meals = {}) => { store.set("daily", daily); store.set("vitals", vitals); store.set("meals", meals); return C.recovery(store, "2026-10-18"); };
+  const sleep = (hs) => Object.fromEntries(hs.map((h, i) => [daysBack(i), { sleep: h }]));
+  assert.equal(set(sleep([6, 6, 6, 6, 8, 8, 8])).recover, true);
+  assert.match(set(sleep([6, 6, 6, 6, 8, 8, 8])).why, /under 7 hours on 4 of the last 7 nights/);
+  assert.equal(set(sleep([6, 6, 6, 6, 8, 8, 8])).sleep, true);
+  assert.equal(set(sleep([6, 6, 6, 8, 8, 8, 8])).recover, false, "3 short nights is not a pattern");
+  assert.equal(set(sleep([5, 5, 5, 5])).recover, false, "under 5 nights known: no verdict");
+  // the Watch fills a night the check-in did not
+  const watch = Object.fromEntries([0, 1, 2, 3, 4].map((i) => [daysBack(i), { sleepHours: 6 }]));
+  assert.equal(set({}, watch).recover, true);
+  // resting HR: 28 days at 59 to 61, then a week at 64
+  const vit = {};
+  for (let i = 7; i < 35; i++) vit[daysBack(i)] = { restingHR: i % 2 ? 59 : 61, hrvMs: i % 2 ? 70 : 80 };
+  for (let i = 0; i < 7; i++) vit[daysBack(i)] = { restingHR: 64, hrvMs: 75 };
+  assert.match(set({}, vit).why, /resting heart rate/);
+  assert.doesNotMatch(set({}, vit).why, /HRV/);
+  for (let i = 0; i < 7; i++) vit[daysBack(i)] = { restingHR: 60, hrvMs: 60 };
+  assert.match(set({}, vit).why, /HRV has run below/);
+  for (let i = 1; i < 7; i++) vit[daysBack(i)] = { restingHR: 60, hrvMs: 75 };
+  vit[daysBack(0)] = { restingHR: 75, hrvMs: 40 };
+  assert.equal(set({}, vit).recover, false, "one bad day is never a verdict");
+});
+
+test("recovery only holds or lowers: never heavier, never more reps than the same history in a good week", () => {
+  const rec = { recover: true, why: "sleep was under 7 hours on 5 of the last 7 nights" };
+  const lifts = [{ id: "x", name: "Row", sets: 3, lo: 8, hi: 12, inc: 5, rest: 90 }, { id: "b", name: "Dip", sets: 3, lo: 6, hi: 12, load: "bodyweight", rest: 90 }];
+  const hists = [[{ date: "a", w: 100, r: 6 }], [{ date: "a", w: 100, r: 9 }], [{ date: "a", w: 100, r: 12 }], [{ date: "a", w: 100, r: 6, why: "grip" }], [{ date: "a", w: 0, r: 4 }], [{ date: "a", w: 5, r: 3 }]];
+  for (const l of lifts) for (const h of hists) {
+    const poor = C.prescribe(l, h, {}, rec), good = C.prescribe(l, h, {}, null);
+    assert.ok(poor.w <= good.w, `${l.name} ${JSON.stringify(h)}: ${poor.w} > ${good.w}`);
+    assert.ok(poor.w <= h[0].w || h[0].w === 0, "never above last time");
+    if (poor.w === good.w) assert.ok(poor.r <= good.r, `${l.name} ${JSON.stringify(h)}: reps ${poor.r} > ${good.r}`);
+  }
+  const top = C.prescribe(lifts[0], [{ date: "a", w: 100, r: 12 }], {}, rec);
+  assert.deepEqual([top.w, top.r], [100, 12], "top of the range in a poor week: repeat, no +5");
+  assert.match(top.move, /recover first: sleep/);
+  const short = C.prescribe(lifts[0], [{ date: "a", w: 100, r: 6 }], {}, rec);
+  assert.equal(short.w, 95, "a short lift still steps down");
+  assert.match(short.move, /Recover first: sleep/);
+  const stuck = [1, 2, 3].map((i) => ({ date: "2026-10-0" + i, w: 100, r: 9 }));
+  assert.match(C.prescribe(lifts[0], stuck, {}, rec).stallNote, /Recover first/);
+  assert.equal(C.prescribe(lifts[0], stuck.map((h, i) => (i === 1 ? { ...h, held: true } : h)), {}, null).stall, false, "a prescribed repeat is not a plateau");
+  // filed in a poor week: the record says so, and it survives the round trip to anvil-data
+  const { store } = memStore();
+  const nights = {};
+  for (let i = 0; i < 7; i++) nights[C.addDays("2026-10-18", -i)] = { sleep: 6 };
+  store.set("daily", nights);
+  const filed = C.fileSession(store, { id: "z", template: "pull-a", date: "2026-10-18", lifts: { x: { key: "row", w: 100, r: 9, logged: true } } }, P);
+  assert.equal(filed.recover, true);
+  assert.equal(Y.sessionToLocal(Y.sessionToRemote(filed, P), P).recover, true);
+  assert.equal(C.history(store, "row")[0].held, true);
+  // the wording, every new string (P9): what to do, never behind, never a meal verdict
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const said = [top.move, short.move, C.prescribe(lifts[0], stuck, {}, rec).stallNote, ...(app.match(/Recover first this week[^<]*|Sleep has run short[^<]*/g) || [])].join(" ");
+  assert.ok((app.match(/Sleep has run short/g) || []).length === 2 && /Recover first this week/.test(app));
+  assert.doesNotMatch(said, /behind|fail|missed|streak|calorie|kcal|eat to plan/i);
+});
+
+test("trained goes to Mise keyed by kind; a removed kind is sent as null; nothing trained removes the field", () => {
+  const { store } = memStore();
+  const d = "2026-10-18";
+  assert.deepEqual(C.trainedPatch(store, d, P), { trained: null });
+  store.set("sessions", [{ id: "s0", template: "pull-a", date: d, lifts: { x: { key: "x", w: null, r: null, note: "only a note" } } }]);
+  assert.deepEqual(C.trainedPatch(store, d, P), { trained: null }, "a note-only draft is not a session");
+  store.set("sessions", [{ id: "s1", template: "pull-a", date: d, lifts: { x: { key: "x", w: 100, r: 8 } }, minutes: 55 }]);
+  store.set("activities", [{ id: "a1", date: d, kind: "tennis", minutes: 60 }, { id: "a2", date: "2026-10-17", kind: "run", minutes: 30 }]);
+  assert.deepEqual(C.trainedPatch(store, d, P), { trained: { lift: 55, tennis: 60 } });
+  C.upsertDay(store, d, C.trainedPatch(store, d, P));
+  store.set("activities", []);
+  assert.deepEqual(C.trainedPatch(store, d, P), { trained: { lift: 55, tennis: null } });
+  store.set("sessions", [{ id: "s1", template: "pull-a", date: d, lifts: { x: { key: "x", w: 100, r: 8 } } }]);
+  assert.equal(C.trainedPatch(store, d, P).trained.lift, C.estimateMinutes(P.sessions["pull-a"], d, P), "no clock: the planned minutes");
+  // the patch reaches Mise's row field by field, next to Mise's own fields
+  const out = Y.applyDaily({ days: [{ date: d, water: 6 }] }, [{ date: d, patch: { trained: { lift: 55, tennis: 60 }, recovery: "sleep was short" } }]);
+  assert.deepEqual(out.days[0], { date: d, water: 6, trained: { lift: 55, tennis: 60 }, recovery: "sleep was short" });
+  assert.deepEqual(Y.dailyToLocal(out)[d].trained, { lift: 55, tennis: 60 });
+  const cleared = Y.applyDaily(out, [{ date: d, patch: { trained: null, recovery: null } }]);
+  assert.deepEqual(cleared.days[0], { date: d, water: 6 }, "nothing trained leaves Mise's fields alone");
+});
+
+test("the recovery input: the Watch's days, read only; a failure keeps the last copy and re-renders on arrival", async () => {
+  assert.deepEqual(Y.vitalsToLocal({ days: [{ date: "d", restingHR: 58 }, null, { x: 1 }] }), { d: { date: "d", restingHR: 58 } });
+  assert.deepEqual(Y.vitalsToLocal(null), {});
+  const { store } = memStore();
+  const files = {
+    "mise-data/fitness/daily.json": { days: [] }, "anvil-data/workouts.json": { sessions: [] }, "anvil-data/activities.json": { activities: [] },
+    "anvil-data/profile.json": { training: {}, base: {} },
+    "anvil-data/vitals.json": { days: [{ date: "2026-10-17", restingHR: 58, sleepHours: 7.5 }] },
+  };
+  const status = {};
+  const puts = [];
+  let changes = 0;
+  globalThis.localStorage = { getItem: (k) => (k === "anvil.pat" ? "t" : null) };
+  globalThis.fetch = async (url, opt) => {
+    const m = /repos\/JannikSin\/([^/]+)\/contents\/([^?]+)/.exec(url), key = `${m[1]}/${m[2]}`;
+    if (opt && opt.method === "PUT") { puts.push(key); throw new Error("no writes in this test"); }
+    const st = status[key] || (key in files ? 200 : 404);
+    if (st !== 200) return { ok: false, status: st, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ content: Buffer.from(JSON.stringify(files[key])).toString("base64"), sha: "s" }) };
+  };
+  try {
+    const S = Y.make(store, P, () => { changes++; });
+    await S.pull();
+    assert.equal(store.get("vitals", {})["2026-10-17"].restingHR, 58);
+    const before = changes;
+    status["anvil-data/vitals.json"] = 500;
+    await S.pull();
+    assert.equal(store.get("vitals", {})["2026-10-17"].restingHR, 58, "a failed read keeps the last copy");
+    assert.equal(store.get("sync.last", {}).ok, true);
+    assert.ok(before >= 2, "the vitals' arrival re-renders on its own");
+    assert.equal(puts.length, 0);
   } finally {
     delete globalThis.localStorage;
     delete globalThis.fetch;
