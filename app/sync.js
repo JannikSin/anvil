@@ -38,7 +38,18 @@
       .then(function (r) {
         if (r.status === 404) return { json: null, sha: null };
         if (!r.ok) throw new Error("GET " + path + " " + r.status);
-        return r.json().then(function (j) { return { json: JSON.parse(b64dec(j.content)), sha: j.sha }; });
+        return r.json().then(function (j) {
+          // over 1 MB GitHub sends no content (encoding "none"); the same sha reads in full as a blob
+          if (j.encoding !== "none") return { json: JSON.parse(b64dec(j.content)), sha: j.sha };
+          return getBlob(repo, j.sha).then(function (s) { return { json: JSON.parse(s), sha: j.sha }; });
+        });
+      });
+  }
+  function getBlob(repo, sha) {
+    return fetch(API + "/repos/" + repo.owner + "/" + repo.repo + "/git/blobs/" + sha, { headers: headers(), cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("GET blob " + r.status);
+        return r.json().then(function (b) { return b64dec(b.content); });
       });
   }
   // The shared profile (Mise owns it, decision 0002, plan 10/18) is never written from here. The refusal

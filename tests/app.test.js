@@ -447,6 +447,40 @@ test("sync: the pull brings profile.json from anvil-data; a 404 or an error keep
   }
 });
 
+// Over 1 MB the contents API sends no content (encoding "none"); the pull reads the blob by sha
+// instead of failing every sync from then on (audit 11/06 #9).
+test("sync: a data file over 1 MB is read through its blob, so the pull still works", async () => {
+  const { store } = memStore();
+  const files = {
+    "mise-data/fitness/daily.json": { days: [{ date: "2026-11-20", weight: 170 }] },
+    "anvil-data/workouts.json": { sessions: [] },
+    "anvil-data/activities.json": { activities: [] },
+  };
+  const ls = { "anvil.pat": "test-token" };
+  globalThis.localStorage = { getItem: (k) => (k in ls ? ls[k] : null) };
+  globalThis.fetch = async (url) => {
+    const b = /repos\/JannikSin\/([^/]+)\/git\/blobs\/(.+)$/.exec(url);
+    if (b) {
+      const content = Buffer.from(JSON.stringify(files[decodeURIComponent(b[2])])).toString("base64");
+      return { ok: true, status: 200, json: async () => ({ content, encoding: "base64" }) };
+    }
+    const m = /repos\/JannikSin\/([^/]+)\/contents\/([^?]+)/.exec(url);
+    const key = `${m[1]}/${m[2]}`;
+    if (!files[key]) return { ok: false, status: 404, json: async () => ({}) };
+    if (key === "mise-data/fitness/daily.json") return { ok: true, status: 200, json: async () => ({ content: "", encoding: "none", sha: encodeURIComponent(key) }) };
+    const content = Buffer.from(JSON.stringify(files[key])).toString("base64");
+    return { ok: true, status: 200, json: async () => ({ content, encoding: "base64", sha: "s" }) };
+  };
+  try {
+    await Y.make(store, P, null).pull();
+    assert.equal(store.get("sync.last", {}).ok, true);
+    assert.equal(store.get("daily", {})["2026-11-20"].weight, 170);
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.fetch;
+  }
+});
+
 test("with no token the pull does nothing and the template stays in use", async () => {
   const { store } = memStore();
   globalThis.localStorage = { getItem: () => null };
