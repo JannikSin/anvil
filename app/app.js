@@ -554,7 +554,7 @@
     if (perm === "unsupported") h += '<p class="small dim">This browser has no notifications. On an iPhone, add Anvil to the home screen first.</p>';
     var push = store.get("push", null), ps = store.get("push.state", null);
     h += '<div class="set-row"><label>Reminders on the phone, app closed<small class="dim" style="display:block">' +
-      (push ? "Connected" + (ps && ps.ok ? ", last sent " + esc(new Date(ps.at).toTimeString().slice(0, 5)) : ps ? ", not reaching the server yet" : "") + ". Through the ntfy app; Do Not Disturb holds." : "Paste the pairing link once. Until then, reminders come only while Anvil is open.") +
+      (push ? "Connected" + (ps && ps.ok ? ", last sent " + esc(C.hm(new Date(ps.at).toTimeString().slice(0, 5))) : ps ? ", not reaching the server yet" : "") + ". Through the ntfy app; Do Not Disturb holds." : "Paste the pairing link once. Until then, reminders come only while Anvil is open.") +
       '</small></label>' + (push ? '<button class="knob" data-x="unpair">Disconnect</button>' : '<button class="knob arc" data-x="pair">Connect</button>') + "</div>";
     h += '<div class="set-row"><label>The whole record, as one file</label><button class="knob" data-x="export">Export</button><button class="knob" data-x="import">Import</button></div><input id="st-file" type="file" accept="application/json" hidden>';
     h += '<div class="actions"><button class="knob arc" data-x="close">Close</button></div>';

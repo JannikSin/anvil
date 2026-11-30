@@ -769,6 +769,14 @@ test("deload week: same weight, same reps, never +weight, and its sessions never
   assert.equal(C.prescribe(l, hist, {}, null, false).stall, false, "three deload repeats are not a plateau");
 });
 
+test("every clock time shown from a timestamp goes through C.hm, never raw 24-hour", () => {
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const all = app.split(".toTimeString()").length - 1;
+  const wrapped = (app.match(/C\.hm\(new Date\([^)]*\)\.toTimeString\(\)\.slice\(0, 5\)\)/g) || []).length;
+  assert.ok(all >= 4);
+  assert.equal(wrapped, all, "a time shown as 24-hour: wrap it in C.hm");
+});
+
 test("trained goes to Mise keyed by kind; a removed kind is sent as null; nothing trained removes the field", () => {
   const { store } = memStore();
   const d = "2026-10-18";
