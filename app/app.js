@@ -187,7 +187,7 @@
       return x;
     }
     function liftCard(l, b) {
-      var key = C.pkey(l), rx = C.prescribe(l, C.history(store, key), startLoads, rec);
+      var key = C.pkey(l), rx = C.prescribe(l, C.history(store, key, P), startLoads, rec, C.inDeload(sel, P));
       var d = draft && draft.lifts[l.id] || {};
       var w = d.w !== undefined ? d.w : rx.w, r = d.r !== undefined ? d.r : rx.r;
       if (d.logged) anyLogged = true;
@@ -264,7 +264,7 @@
     var d = draftFor(state.sel), l = liftById(d.template, id);
     var cur = d.lifts[id];
     if (!cur) {
-      var rx = C.prescribe(l, C.history(store, C.pkey(l)), prof().training.startLoads || {}, C.recovery(store, state.sel));
+      var rx = C.prescribe(l, C.history(store, C.pkey(l), P), prof().training.startLoads || {}, C.recovery(store, state.sel), C.inDeload(state.sel, P));
       cur = { key: C.pkey(l), w: rx.w, r: rx.r };
     }
     fn(cur, l);

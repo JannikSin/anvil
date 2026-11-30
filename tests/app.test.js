@@ -751,6 +751,24 @@ test("recovery only holds or lowers: never heavier, never more reps than the sam
   assert.doesNotMatch(said, /behind|fail|missed|streak|calorie|kcal|eat to plan/i);
 });
 
+test("deload week: same weight, same reps, never +weight, and its sessions never count toward a stall", () => {
+  const l = { id: "x", name: "Row", sets: 3, lo: 8, hi: 12, inc: 5, rest: 90 };
+  const d = P.deload.start;
+  assert.equal(C.inDeload(d, P), true);
+  for (const h of [{ date: "a", w: 100, r: 12 }, { date: "a", w: 100, r: 9 }, { date: "a", w: 100, r: 6 }]) {
+    const rx = C.prescribe(l, [h], {}, null, C.inDeload(d, P));
+    assert.deepEqual([rx.w, rx.r], [h.w, h.r], JSON.stringify(h));
+    assert.match(rx.move, /Deload week/);
+    assert.doesNotMatch(rx.move, /\+5|one more rep/);
+  }
+  assert.equal(C.prescribe(l, [{ date: "a", w: 100, r: 12 }], {}, null, false).w, 105, "outside the deload it still progresses");
+  const { store } = memStore();
+  store.set("sessions", [1, 2, 3].map((i) => ({ id: "s" + i, programme: P.id, date: C.addDays(d, i - 1), seq: i, lifts: { x: { key: "row", w: 100, r: 9 } } })));
+  const hist = C.history(store, "row", P);
+  assert.ok(hist.every((e) => e.held), "deload sessions are held");
+  assert.equal(C.prescribe(l, hist, {}, null, false).stall, false, "three deload repeats are not a plateau");
+});
+
 test("trained goes to Mise keyed by kind; a removed kind is sent as null; nothing trained removes the field", () => {
   const { store } = memStore();
   const d = "2026-10-18";

@@ -146,13 +146,14 @@
 
   // ---------- progression: a pure function of the top-set record (P2, decision 0010) ----------
   function pkey(l) { return l.progressKey || l.id; }
-  function history(store, key) {
+  // P, optional: a session inside its deload week is a prescribed repeat too, so it is held
+  function history(store, key, P) {
     var out = [];
     sessions(store).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.seq || 0) - (b.seq || 0); })
       .forEach(function (s) {
         Object.keys(s.lifts || {}).forEach(function (lid) {
           var t = s.lifts[lid];
-          if (t && t.key === key && t.w != null) out.push({ date: s.date, w: t.w, r: t.r, note: t.note, why: t.why, held: !!s.recover });
+          if (t && t.key === key && t.w != null) out.push({ date: s.date, w: t.w, r: t.r, note: t.note, why: t.why, held: !!s.recover || !!(P && inDeload(s.date, P)) });
         });
       });
     return out;
@@ -172,7 +173,8 @@
   // why a set fell short of the range, when it was not the weight; read by prescribe
   var WHY = { grip: "grip giving out", setup: "the machine or setup", time: "time running out" };
   // rec: recovery(store, date), optional. In a poor week nothing progresses; it never adds weight.
-  function prescribe(l, hist, startLoads, rec) {
+  // deload: true inside the deload week (inDeload). Same weight, same reps, nothing goes up.
+  function prescribe(l, hist, startLoads, rec, deload) {
     var key = pkey(l);
     if (!hist.length) {
       if (l.load === "bodyweight") return { w: 0, r: l.lo, move: "First time: aim for " + l.lo + " clean reps", first: true };
@@ -181,6 +183,7 @@
       return { w: null, r: l.lo, move: "First time: set the weight once. The app will not guess it", first: true };
     }
     var last = hist[hist.length - 1];
+    if (deload) return { w: last.w, r: last.r, move: "Deload week: same weight and reps as last time, half the sets", deload: true, stall: false, last: last };
     // a repeat prescribed in a poor week is not a plateau, so it never counts toward one (Tribunal 10/18)
     var stall = hist.length >= 3 && hist.slice(-3).every(function (h) { return h.w === last.w && h.r === last.r && !h.held; });
     var p;
