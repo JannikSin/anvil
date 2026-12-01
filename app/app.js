@@ -106,7 +106,7 @@
       var detail = it.detail ? "<small>" + esc(it.detail) + "</small>" : "";
       if (it.kind === "text") {
         h += '<div class="' + cls + ' plain"><span class="tick">&#10003;</span><span class="what">' + esc(it.label) +
-          '<textarea id="firstline" class="firstline" rows="2" data-act="firstline" placeholder="e.g. shoes by the door, bag packed">' + esc(it.value) + '</textarea>' +
+          '<textarea id="firstline" class="firstline" rows="2" data-act="firstline" placeholder="e.g. open the HW23 PDF and do problem 1">' + esc(it.value) + '</textarea>' +
           '<small>Writing it is the tick.</small></span><span class="when">' + when + '</span></div>';
       } else if (it.kind === "number") {
         h += '<div class="' + cls + ' plain"><span class="tick">&#10003;</span><span class="what">' + esc(it.label) + detail +
@@ -477,7 +477,7 @@
     var frac = 1 - at.left / s.secs, r = 70, circ = 2 * Math.PI * r;
     var h = "<h2>" + esc(cs.name) + " <span class='dim small'>" + (at.i + 1) + " / " + at.steps.length + "</span></h2>" +
       "<div style='text-align:center'><svg width='170' height='170' viewBox='0 0 170 170' aria-hidden='true'><circle cx='85' cy='85' r='" + r + "' fill='none' stroke='#1f2a40' stroke-width='10'/>" +
-      "<circle cx='85' cy='85' r='" + r + "' fill='none' stroke='" + (s.kind === "work" ? "#22d3ee" : "#2f6bff") + "' stroke-width='10' stroke-dasharray='" + circ + "' stroke-dashoffset='" + (circ * (1 - frac)) + "' transform='rotate(-90 85 85)'/>" +
+      "<circle cx='85' cy='85' r='" + r + "' fill='none' stroke='" + (s.kind === "work" ? "#22d3ee" : "#3d74ff") + "' stroke-width='10' stroke-dasharray='" + circ + "' stroke-dashoffset='" + (circ * (1 - frac)) + "' transform='rotate(-90 85 85)'/>" +
       "<text x='85' y='98' text-anchor='middle' fill='#e9edf6' font-size='44' font-weight='600'>" + at.left + "</text></svg>" +
       "<p id='core-now' style='font-size:26px;font-weight:600;margin:6px 0'>" + esc(title) + "</p><p style='font-size:19px;margin:0 0 8px'>" + esc(sub) + "</p></div>";
     h += '<div class="actions"><button class="knob" data-x="stop">Stop</button><button class="knob" data-x="pause">' + (run.paused ? "Resume" : "Pause") + '</button><button class="knob arc" data-x="skip">Skip</button></div>';
@@ -611,7 +611,7 @@
     var abs = Math.abs(left), mm = Math.floor(abs / 60), ss = abs % 60;
     dock.hidden = false;
     dock.innerHTML = '<div class="inner"><svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="' + r + '" fill="none" stroke="#1f2a40" stroke-width="5"/>' +
-      '<circle cx="28" cy="28" r="' + r + '" fill="none" stroke="' + (over ? "#2f6bff" : "#22d3ee") + '" stroke-width="5" stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - frac)) + '" transform="rotate(-90 28 28)"/></svg>' +
+      '<circle cx="28" cy="28" r="' + r + '" fill="none" stroke="' + (over ? "#3d74ff" : "#22d3ee") + '" stroke-width="5" stroke-dasharray="' + circ + '" stroke-dashoffset="' + (circ * (1 - frac)) + '" transform="rotate(-90 28 28)"/></svg>' +
       '<div class="t' + (over ? " over" : "") + '">' + (over ? "+" : "") + mm + ":" + (ss < 10 ? "0" : "") + ss + '</div><div class="what">' + esc(t.name) + (t.pair ? ", after the pair" : "") +
       "<br>" + (over ? "Floor reached. Go when ready." : "Rest floor. No heart-rate source, so the floor is the whole answer.") + '</div><button class="knob" id="dock-x" aria-label="Close timer">&#10005;</button></div>';
     if (over && !t.buzzed) { t.buzzed = true; store.set("timer", t); if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([200, 100, 200]); }

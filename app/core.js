@@ -238,9 +238,9 @@
     var first = hist[0], last = hist[hist.length - 1];
     g += '<text x="' + L + '" y="' + (H - 6) + '" fill="#8b95aa" font-size="11">' + label(first.date) + "</text>" +
       '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end" fill="#8b95aa" font-size="11">' + label(last.date) + "</text>";
-    g += '<polyline fill="none" stroke="#2f6bff" stroke-width="2" stroke-linejoin="round" points="' + hist.map(function (e) { return X(e) + "," + Y(v(e)); }).join(" ") + '"/>';
+    g += '<polyline fill="none" stroke="#3d74ff" stroke-width="2" stroke-linejoin="round" points="' + hist.map(function (e) { return X(e) + "," + Y(v(e)); }).join(" ") + '"/>';
     hist.forEach(function (e) {
-      g += '<circle cx="' + X(e) + '" cy="' + Y(v(e)) + '" r="4.5" fill="#2f6bff" stroke="#0c111c" stroke-width="2"><title>' + label(e.date) + ": " + (e.w ? e.w + " x " : "") + e.r + "</title></circle>";
+      g += '<circle cx="' + X(e) + '" cy="' + Y(v(e)) + '" r="4.5" fill="#3d74ff" stroke="#0c111c" stroke-width="2"><title>' + label(e.date) + ": " + (e.w ? e.w + " x " : "") + e.r + "</title></circle>";
     });
     g += '<text x="' + Math.min(X(last), W - R) + '" y="' + (Y(v(last)) - 9) + '" text-anchor="end" fill="#e9edf6" font-size="12" font-weight="600">' + (e2s(last)) + "</text>";
     function e2s(e) { return (e.w && unit === "lb" ? e.w + " x " : "") + e.r; }
@@ -413,7 +413,7 @@
     T.supplements.filter(function (s) { return s.when === "noon"; }).forEach(function (s, i) {
       dayItems.push({ key: s.id, label: s.name + " " + s.dose, time: i === 0 ? T.noon : null, kind: "supp", done: !!sup[s.id], remind: T.noon, group: "noon caffeine", detail: s.note || null });
     });
-    dayItems.push({ key: "water", label: "Water, " + T.water.what, time: null, kind: "tick", done: !!r.water, remind: T.water.remind });
+    if (T.water) dayItems.push({ key: "water", label: "Water, " + T.water.what, time: null, kind: "tick", done: !!r.water, remind: T.water.remind });
     if (wd === P.conditioning.day) {
       var c = conditioningThisWeek(store, date);
       dayItems.push({ key: "conditioning", label: "Conditioning: " + P.conditioning.what, time: null, kind: "activity", done: c.length > 0, detail: c.length ? "Logged: " + c.map(function (a) { return a.kind + " " + a.minutes + " min, " + label(a.date); }).join("; ") : null });
@@ -421,7 +421,7 @@
     if (wd === 0) dayItems.push({ key: "waist", label: "Waist, measured at the navel", time: null, kind: "number", done: row.waist != null, value: row.waist, detail: "Weekly, next to the 7-day weight average" });
 
     var rules = T.evening.rulesOn.indexOf(wd) !== -1, E = T.evening;
-    if (rules) evening.push({ key: "kitchen", label: "Last plate, kitchen closed", time: E.kitchen, kind: "tick", done: !!r.kitchen });
+    if (rules && E.kitchen) evening.push({ key: "kitchen", label: "Last plate, kitchen closed", time: E.kitchen, kind: "tick", done: !!r.kitchen });
     var mag = T.supplements.filter(function (s) { return s.when === "evening"; });
     mag.forEach(function (s) { evening.push({ key: s.id, label: s.name + " " + s.dose, time: rules ? E.magnesium : null, kind: "supp", done: !!sup[s.id], remind: E.magnesium }); });
     if (P.mobility && P.mobility.days.indexOf(wd) !== -1 && date >= P.mobility.from) {
@@ -430,15 +430,32 @@
     // The Core Session is a must every day (David, 10/13), so it is on the card, not behind a menu.
     var cs = coreForDate(date, P), cdone = r.core;
     evening.push({ key: "core", label: "Core Session: " + (cdone && coreById(P, cdone) ? coreById(P, cdone).name : cs.name) + ", about " + Math.round(coreSteps(P, cdone && coreById(P, cdone) ? coreById(P, cdone) : cs).total / 60) + " min", time: null, kind: "core", done: !!cdone, remind: T.core && T.core.remind, detail: cdone ? "Done" : "On the floor, no equipment. Morning or before bed" });
-    evening.push({ key: "firstLine", label: "Tomorrow's first line: one physical action", time: rules ? E.firstLine : null, kind: "text", done: !!(r.firstLine && r.firstLine.trim()), value: r.firstLine || "", remind: E.firstLine });
+    evening.push({ key: "firstLine", label: E.listLabel || "Tomorrow's first line: one physical action", time: rules ? E.firstLine : null, kind: "text", done: !!(r.firstLine && r.firstLine.trim()), value: r.firstLine || "", remind: E.firstLine });
     evening.push({ key: "read", label: T.readWhat ? "Read " + T.readWhat : "Read", time: rules ? E.read : null, kind: "tick", done: !!r.read });
     if (rules) evening.push({ key: "lightsOutNote", label: "Lights out " + hm(E.lightsOut) + ". Tick it tomorrow morning", time: E.lightsOut, kind: "note", done: false });
     if (T.reward) evening.push({ key: "reward", label: "Took it: " + T.reward, time: null, kind: "tick", done: !!r.reward, detail: "Earned when the spine and the day's work are done" });
+
+    // The ramp (11/30, David: "what need to get steadily added in"): a row named in the profile's
+    // training.ramp with a start date later than this day does not exist yet. Absent, not greyed
+    // (habit-ramp council 8/05: "every item above the current level does not exist"). One new
+    // habit a week, so a long card never greets a day that has not earned it.
+    var ramp = T.ramp || {};
+    function live(it) { return !ramp[it.key] || ramp[it.key] <= date; }
+    morning = morning.filter(live); dayItems = dayItems.filter(live); evening = byClock(evening.filter(live));
 
     return {
       morning: morning, day: dayItems, evening: evening, weekend: weekend, rulesTonight: rules,
       lastFirstLine: (yrow.routine && yrow.routine.firstLine) || null
     };
+  }
+
+  // The evening in the order the clock runs (11/30: the night-before list at 10:15 pm now comes
+  // before magnesium at 10:30 pm). A row with no time keeps its place after the row before it.
+  function byClock(items) {
+    var last = "00:00";
+    return items.map(function (it, i) { if (it.time) last = it.time; return { it: it, at: it.time || last, i: i }; })
+      .sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i; })
+      .map(function (x) { return x.it; });
   }
 
   // The nights the clock rules apply, read from the profile, never typed into a sentence:

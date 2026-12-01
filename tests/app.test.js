@@ -835,3 +835,64 @@ test("the recovery input: the Watch's days, read only; a failure keeps the last 
     delete globalThis.fetch;
   }
 });
+
+// 11/30 (brayton): the routine card matches the real routine. KEEP rows show now, ADD LATER rows
+// appear only from their ramp date (one new habit a week), CUT rows are gone, and the evening runs
+// in clock order with the night-before list first.
+const RAMPED = {
+  ...FIXTURE,
+  training: {
+    ...FIXTURE.training,
+    evening: { rulesOn: [0, 1, 2, 3, 4], kitchen: null, magnesium: "22:30", firstLine: "22:15", read: "22:35", lightsOut: "23:00", listLabel: "Tomorrow's list, written: example" },
+    ramp: { magnesium: "2026-12-07", lightsOutLastNight: "2026-12-08", fishOil: "2026-12-14", read: "2026-12-21", core: "2026-12-28", water: "2027-01-04" },
+    reward: "",
+  },
+};
+
+test("a ramped row does not exist before its start date and appears on it", () => {
+  const { store } = memStore();
+  store.set("profile.mine", RAMPED);
+  const pr = C.profile(store, TEMPLATE);
+  const keys = (R) => [].concat(R.morning, R.day, R.evening).map((i) => i.key);
+  const tue = keys(C.routine(store, "2026-12-01", pr, P));
+  for (const k of ["magnesium", "lightsOutLastNight", "fishOil", "read", "core", "water"]) assert.ok(!tue.includes(k), k + " is absent before its week");
+  for (const k of ["wake", "weigh", "pushups", "checkin", "creatine", "gym", "caffeine", "firstLine"]) assert.ok(tue.includes(k), k + " is kept");
+  const mon7 = keys(C.routine(store, "2026-12-07", pr, P));
+  assert.ok(mon7.includes("magnesium") && !mon7.includes("lightsOutLastNight"), "week 2 adds magnesium; last night's lights out is ticked from the next morning");
+  assert.ok(keys(C.routine(store, "2026-12-08", pr, P)).includes("lightsOutLastNight"));
+  const jan = keys(C.routine(store, "2027-01-05", pr, P));
+  for (const k of ["magnesium", "fishOil", "read", "core", "water"]) assert.ok(jan.includes(k), k + " is live once its week has come");
+});
+
+test("cut rows are gone: no kitchen close when the profile has none, no reward tick when it is blank", () => {
+  const { store } = memStore();
+  store.set("profile.mine", RAMPED);
+  const R = C.routine(store, "2027-01-05", C.profile(store, TEMPLATE), P);
+  const keys = R.evening.map((i) => i.key);
+  assert.ok(!keys.includes("kitchen"));
+  assert.ok(!keys.includes("reward"));
+});
+
+test("the evening runs in clock order: the night-before list at its time, before magnesium and the book", () => {
+  const { store } = memStore();
+  store.set("profile.mine", RAMPED);
+  const R = C.routine(store, "2027-01-05", C.profile(store, TEMPLATE), P);
+  const ev = R.evening.map((i) => i.key);
+  assert.ok(ev.indexOf("firstLine") < ev.indexOf("magnesium"));
+  assert.ok(ev.indexOf("magnesium") < ev.indexOf("read"));
+  assert.ok(ev.indexOf("read") < ev.indexOf("lightsOutNote"));
+  const list = R.evening.find((i) => i.key === "firstLine");
+  assert.equal(list.label, "Tomorrow's list, written: example");
+  assert.equal(list.time, "22:15");
+  // a ramped row is also not a reminder
+  const due = C.dueNow(store, "2026-12-01", "23:59", C.profile(store, TEMPLATE), P);
+  assert.ok(!JSON.stringify(due).includes('"magnesium"'));
+});
+
+test("an unramped profile keeps every row it had (the ramp is opt-in)", () => {
+  const { store } = memStore();
+  store.set("profile.mine", FIXTURE);
+  const R = C.routine(store, "2026-10-19", C.profile(store, TEMPLATE), P);
+  const keys = [].concat(R.morning, R.day, R.evening).map((i) => i.key);
+  for (const k of ["kitchen", "magnesium", "water", "read", "core", "reward", "firstLine"]) assert.ok(keys.includes(k), k);
+});
