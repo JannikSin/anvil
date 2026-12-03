@@ -33,9 +33,8 @@
     if (!rc.sleep || !T.evening || !T.evening.lightsOut) return "";
     // a night with no clock rule has no lights-out on the card, so none is named here (Tribunal 10/18)
     if ((T.evening.rulesOn || []).indexOf(C.weekday(sel)) === -1) return '<div class="note live">Sleep has run short this week. No clock rule tonight, but an early night pays back first.</div>';
-    var nx = C.addDays(sel, 1), wd = C.weekday(nx), wake = (wd === 0 || wd === 6 ? T.days.weekend : T.days.weekday).wake;
-    var hrs = Math.round(((C.minutesOf(wake) - C.minutesOf(T.evening.lightsOut) + 1440) % 1440) / 30) / 2;
-    return '<div class="note live">Sleep has run short this week. Tonight, lights out at ' + esc(C.hm(T.evening.lightsOut)) + " on the dot: about " + hrs + " hours before your " + esc(C.hm(wake)) + " wake.</div>";
+    var A = C.alarmFor(pr, C.addDays(sel, 1), T.evening.lightsOut);
+    return '<div class="note live">Sleep has run short this week. Tonight, lights out at ' + esc(C.hm(T.evening.lightsOut)) + " on the dot: about " + A.hours + " hours before a " + esc(C.hm(A.at)) + " alarm.</div>";
   }
   function nowHM() { var d = new Date(); return (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes(); }
   // open: lift id -> 1 (the log row) or 2 (the log row and its coaching notes); absent is folded
@@ -52,7 +51,7 @@
     // nothing is recorded against a past day. The date written is still data, taken at the tap.
     state.sel = today();
     var pr = prof(), sel = state.sel, isToday = true;
-    var R = C.routine(store, sel, pr, P), h = [];
+    var R = C.routine(store, sel, pr, P, nowHM()), h = [];
     var bw = C.blockWeek(sel, P);
     var sub = bw === null ? "before Block 1" : bw === "deload" ? "Block 1, deload week" : bw === "after" ? "after Block 1" : "Block 1, week " + bw;
     h.push('<header class="band"><h1>' + esc(C.longLabel(sel)) + '<small>' + esc(sub) + '</small></h1></header>');
@@ -280,6 +279,8 @@
     if (a === "tick") {
       var date = sel, cur = (C.day(store, date).routine || {})[b.dataset.key];
       var p = {}; p[b.dataset.key] = cur ? null : true;
+      // the up tick keeps its clock time, so the morning runs from it (David, 12/3)
+      if (b.dataset.key === "wake") p.wakeAt = cur ? null : nowHM();
       C.upsertDay(store, date, { routine: p }); render(); return;
     }
     if (a === "supp") {
@@ -544,7 +545,7 @@
     var T = prof().training, perm = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
     // The routine is fixed and comes from the profile: nothing here builds it or asks for a time
     // ("Just tell me the routine. Don't make me create it on the spot", David, 10/13).
-    var h = "<h2>Settings</h2>" + (prof().template ? "<p class='dim small'>This phone has only the blank routine; your own arrives from anvil-data with sync.</p>" : "<p class='dim small'>Your routine is set: wake " + C.hm(T.days.weekday.wake) + " weekdays, " + C.hm(T.days.weekend.wake) + " weekends, " + (T.evening.rulesOn.length ? "lights out " + C.hm(T.evening.lightsOut) + " " + C.nightsLabel(T.evening.rulesOn) : "no clock rule at night") + ", sessions about " + T.sessionMinutes + " min. There is nothing to set up.</p>");
+    var h = "<h2>Settings</h2>" + (prof().template ? "<p class='dim small'>This phone has only the blank routine; your own arrives from anvil-data with sync.</p>" : "<p class='dim small'>Your routine is set: the alarm moves with your bedtime inside " + C.hm(C.wakeWindow(prof(), "2026-12-07").from) + " to " + C.hm(C.wakeWindow(prof(), "2026-12-07").to) + " weekdays and " + C.hm(C.wakeWindow(prof(), "2026-12-06").from) + " to " + C.hm(C.wakeWindow(prof(), "2026-12-06").to) + " weekends, " + (T.evening.rulesOn.length ? "lights out " + C.hm(T.evening.lightsOut) + " " + C.nightsLabel(T.evening.rulesOn) : "no clock rule at night") + ", sessions about " + T.sessionMinutes + " min. There is nothing to set up.</p>");
     var tok = S.has(), sl = store.get("sync.last", null);
     h += '<div class="set-row"><label>GitHub sync<small class="dim" style="display:block">' +
       (tok ? "Token saved on this phone" + (sl && sl.ok ? ", last synced " + esc(C.hm(new Date(sl.at).toTimeString().slice(0, 5))) : sl ? ", not reaching GitHub: " + esc(sl.msg) : "") + ". Check-ins go to mise-data, sessions to anvil-data." : "No token on this phone, so nothing leaves it. Paste the token the old Anvil used.") +

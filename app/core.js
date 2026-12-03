@@ -382,15 +382,44 @@
   }
   function sessionFiledOn(store, date) { return sessions(store).filter(function (s) { return s.date === date; }); }
 
-  function routine(store, date, prof, P) {
+  // ---------- the wake follows the night (David, 12/3) ----------
+  // "the anvil times are always the static wake up at 6:30am but that has not really been the plan"
+  // (he woke at 7 and 8 the two days before). Sleep regularity predicts health and grades about as
+  // well as sleep length does (Phillips 2017 Sci Rep; Windred 2024 Sleep), so the wake does not float
+  // freely either: it moves inside a window, the profile's wake to its wakeLatest (one hour later when
+  // unnamed). Inside the window the alarm gives the night its full sleep; past the window the window
+  // wins and the fix for a short night is an earlier one, not a later morning.
+  function wakeWindow(prof, date) {
+    var wd = weekday(date), d = wd === 0 || wd === 6 ? prof.training.days.weekend : prof.training.days.weekday;
+    return { from: d.wake, to: d.wakeLatest || addMinutes(d.wake, 60) };
+  }
+  // The alarm for the morning of `date`, for someone asleep by bedHM the night before. Sleep need is
+  // the profile's sleepHours (7.5 h when unnamed) plus 15 min to fall asleep.
+  function alarmFor(prof, date, bedHM) {
+    var w = wakeWindow(prof, date), need = Math.round((prof.training.sleepHours || 7.5) * 60);
+    var bed = minutesOf(bedHM); if (bed < 720) bed += 1440;          // 12:30 am is after 11 pm
+    var want = bed + 15 + need - 1440, lo = minutesOf(w.from), hi = minutesOf(w.to);
+    var at = Math.max(lo, Math.min(hi, want));
+    return { at: addMinutes("00:00", at), want: addMinutes("00:00", Math.max(0, want)), short: want > hi,
+      hours: Math.round((at + 1440 - bed - 15) / 15) / 4, from: w.from, to: w.to };
+  }
+
+  function routine(store, date, prof, P, nowHM) {
     var T = prof.training, wd = weekday(date), weekend = wd === 0 || wd === 6;
-    var times = weekend ? T.days.weekend : T.days.weekday;
+    var plan = weekend ? T.days.weekend : T.days.weekday;
     var row = day(store, date), r = row.routine || {}, sup = row.supplements || {};
+    // The morning runs from the moment he is up: the "up" tick keeps its time (wakeAt), and every
+    // later morning time moves by however far that landed past the planned wake. No extra tap.
+    var win = wakeWindow(prof, date), upAt = r.wake && r.wakeAt ? r.wakeAt : null;
+    var shift = upAt ? Math.max(0, minutesOf(upAt) - minutesOf(plan.wake)) : 0;
+    function mv(t) { return t ? addMinutes(t, shift) : t; }
+    var times = { wake: upAt || plan.wake, supps: mv(plan.supps), out: mv(plan.out), gym: mv(plan.gym) };
     var y = addDays(date, -1), yrow = day(store, y);
     var morning = [], dayItems = [], evening = [];
     var hasCheckin = row.weight != null || row.sleep != null || row.pushups != null;
 
-    morning.push({ key: "wake", label: "Up, standing. The Watch is the alarm", time: times.wake, kind: "tick", done: !!r.wake });
+    morning.push({ key: "wake", label: "Up, standing", time: upAt, kind: "tick", done: !!r.wake,
+      detail: upAt ? "Up at " + hm(upAt) + (shift ? "; the morning below moved with you" : "") : "Alarm window " + hm(win.from) + " to " + hm(win.to) + ", set last night from your bedtime" });
     morning.push({ key: "weigh", label: "Bathroom, then weigh in", time: null, kind: "checkin", done: row.weight != null, detail: "Before water or food. Recorded by the check-in" });
     morning.push({ key: "pushups", label: T.pushups != null ? T.pushups + " push-ups" : "Push-ups", time: null, kind: "checkin", done: row.pushups != null, detail: "Recorded by the check-in" });
     morning.push({ key: "checkin", label: "Check-in: weight, sleep, push-ups", time: null, kind: "checkin", done: hasCheckin, remind: addMinutes(times.wake, 10) });
@@ -433,6 +462,17 @@
     evening.push({ key: "firstLine", label: E.listLabel || "Tomorrow's first line: one physical action", time: rules ? E.firstLine : null, kind: "text", done: !!(r.firstLine && r.firstLine.trim()), value: r.firstLine || "", remind: E.firstLine });
     evening.push({ key: "read", label: T.readWhat ? "Read " + T.readWhat : "Read", time: rules ? E.read : null, kind: "tick", done: !!r.read });
     if (rules) evening.push({ key: "lightsOutNote", label: "Lights out " + hm(E.lightsOut) + ". Tick it tomorrow morning", time: E.lightsOut, kind: "note", done: false });
+    // Tonight's alarm, from the later of now and lights out (David, 12/3: the wake shifts with when
+    // he can get to bed). Shown from 6:00 pm; a note, never a tick, so logging gains no action (P4).
+    if (nowHM && (minutesOf(nowHM) >= 1080 || minutesOf(nowHM) < 240)) {
+      var bedAt = nowHM;
+      if (rules && E.lightsOut) { var nb = minutesOf(nowHM), lb = minutesOf(E.lightsOut); if ((nb < 720 ? nb + 1440 : nb) < (lb < 720 ? lb + 1440 : lb)) bedAt = E.lightsOut; }
+      // past midnight the date has already turned, so the alarm is for this same date
+      var A = alarmFor(prof, minutesOf(nowHM) < 240 ? date : addDays(date, 1), bedAt);
+      // past midnight it carries no time, so the clock sort keeps it last instead of first
+      evening.push({ key: "alarm", kind: "note", done: false, time: minutesOf(bedAt) < 720 ? null : bedAt,
+        label: "Alarm " + hm(A.at) + (A.short ? ", the end of your window: about " + A.hours + " h of sleep. An earlier night tomorrow pays it back" : ": " + A.hours + " h of sleep if asleep by " + hm(bedAt)) });
+    }
     if (T.reward) evening.push({ key: "reward", label: "Took it: " + T.reward, time: null, kind: "tick", done: !!r.reward, detail: "Earned when the spine and the day's work are done" });
 
     // The ramp (11/30, David: "what need to get steadily added in"): a row named in the profile's
@@ -502,7 +542,7 @@
     var R = routine(store, today, prof, P), out = [];
     [].concat(R.morning, R.day, R.evening).forEach(function (it) {
       // only the items decision 0004 names carry a reminder: check-in, supplements, the session,
-      // water and the evening routine. The wake line is the Watch's job, not a notification's.
+      // water and the evening routine. The wake line is the phone alarm's job, not a notification's.
       var at = it.remind;
       if (!at || it.done || it.kind === "note") return;
       if (minutesOf(nowHM) >= minutesOf(at)) out.push(it);
@@ -585,7 +625,7 @@
     inDeload: inDeload, blockWeek: blockWeek, sessionsUntil: sessionsUntil,
     avg7: avg7, lastValue: lastValue, activities: activities, conditioningThisWeek: conditioningThisWeek,
     wallSquatsThisWeek: wallSquatsThisWeek, sessionFiledOn: sessionFiledOn,
-    routine: routine, dueNow: dueNow, fileSession: fileSession, fileStaleDraft: fileStaleDraft, portableKey: portableKey, lastNote: lastNote, moveOf: moveOf,
+    routine: routine, wakeWindow: wakeWindow, alarmFor: alarmFor, dueNow: dueNow, fileSession: fileSession, fileStaleDraft: fileStaleDraft, portableKey: portableKey, lastNote: lastNote, moveOf: moveOf,
     coreById: coreById, coreForDate: coreForDate, coreSteps: coreSteps, coreAt: coreAt, pushDay: pushDay
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.AnvilCore = api;

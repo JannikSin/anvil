@@ -896,3 +896,66 @@ test("an unramped profile keeps every row it had (the ramp is opt-in)", () => {
   const keys = [].concat(R.morning, R.day, R.evening).map((i) => i.key);
   for (const k of ["kitchen", "magnesium", "water", "read", "core", "reward", "firstLine"]) assert.ok(keys.includes(k), k);
 });
+
+// David, 12/3: "my watch is not my alarm ... it doesnt need to say that", and the wake is not a
+// static 6:30: it shifts with when he can get to bed. The fixture's weekday wake is 6:00 am and
+// names no wakeLatest, so its window is 6:00 to 7:00 am.
+test("no screen says the Watch is the alarm", () => {
+  for (const f of ["app/core.js", "app/app.js"]) assert.ok(!/watch[^\n]{0,30}alarm/i.test(readFileSync(new URL("../" + f, import.meta.url), "utf8")), f);
+  const { store } = memStore();
+  store.set("profile.mine", FIXTURE);
+  const R = C.routine(store, "2026-12-07", C.profile(store, TEMPLATE), P);
+  assert.equal(R.morning.find((i) => i.key === "wake").label, "Up, standing");
+});
+
+test("the alarm follows bedtime inside the window, and the window wins past it", () => {
+  const pr = C.profile(memStore().store, FIXTURE);
+  const mon = "2026-12-07";
+  assert.equal(C.alarmFor(pr, mon, "22:15").at, "06:00", "early night: never before the window opens");
+  assert.equal(C.alarmFor(pr, mon, "22:45").at, "06:30", "7.5 h plus 15 min to fall asleep");
+  const late = C.alarmFor(pr, mon, "00:30");
+  assert.equal(late.at, "07:00", "after midnight: capped at the window's end");
+  assert.ok(late.short && late.hours === 6.25);
+  assert.equal(C.alarmFor(pr, "2026-12-06", "23:00").at, "07:00", "a weekend morning uses the weekend window");
+  const named = JSON.parse(JSON.stringify(FIXTURE));
+  named.training.days.weekday.wakeLatest = "07:30";
+  named.training.sleepHours = 8;
+  assert.equal(C.alarmFor(C.profile(memStore().store, named), mon, "23:00").at, "07:15", "the profile's own latest and sleep need");
+});
+
+test("the up tick keeps its time and the morning moves with it; no tick keeps the plan", () => {
+  const { store } = memStore();
+  store.set("profile.mine", FIXTURE);
+  const pr = C.profile(store, TEMPLATE);
+  let R = C.routine(store, "2026-12-07", pr, P);
+  assert.equal(R.morning.find((i) => i.key === "gym").time, "06:30");
+  assert.equal(R.morning.find((i) => i.key === "wake").time, null, "no static wake time before he is up");
+  C.upsertDay(store, "2026-12-07", { routine: { wake: true, wakeAt: "07:10" } });
+  R = C.routine(store, "2026-12-07", pr, P);
+  const m = (k) => R.morning.find((i) => i.key === k);
+  assert.equal(m("wake").time, "07:10");
+  assert.equal(m("gym").time, "07:40");
+  assert.equal(m("out").time, "07:25");
+  assert.equal(m("checkin").remind, "07:20");
+  C.upsertDay(store, "2026-12-08", { routine: { wake: true, wakeAt: "05:50" } });
+  assert.equal(C.routine(store, "2026-12-08", pr, P).morning.find((i) => i.key === "gym").time, "06:30", "an early start never pulls the plan earlier");
+});
+
+test("the evening names tomorrow's alarm from the later of now and lights out, as a note, never a tick", () => {
+  const { store } = memStore();
+  store.set("profile.mine", FIXTURE);
+  const pr = C.profile(store, TEMPLATE);
+  const at = (now) => C.routine(store, "2026-12-07", pr, P, now).evening.find((i) => i.key === "alarm");
+  assert.equal(at("14:00"), undefined, "not in the afternoon");
+  assert.equal(at(undefined), undefined, "not without a clock");
+  const early = at("20:00");
+  assert.equal(early.kind, "note");
+  assert.equal(early.time, "22:30", "before lights out, the plan's lights out is the bedtime");
+  assert.ok(early.label.startsWith("Alarm 6:15 am"), early.label);
+  assert.ok(at("23:10").label.startsWith("Alarm 6:55 am"), "after lights out, now is the bedtime");
+  const past = C.routine(store, "2026-12-08", pr, P, "00:40").evening;
+  const ks = past.map((i) => i.key), al = past.find((i) => i.key === "alarm");
+  assert.ok(al.label.startsWith("Alarm 7:00 am, the end of your window"), "past midnight: this date's alarm, capped");
+  assert.ok(ks.indexOf("alarm") > ks.indexOf("lightsOutNote"), "and it sorts after lights out, not first");
+  assert.ok(!JSON.stringify(C.dueNow(store, "2026-12-07", "23:59", pr, P)).includes('"alarm"'));
+});
