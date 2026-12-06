@@ -310,6 +310,8 @@
         cur.at = cur.logged ? Date.now() : undefined;   // the workout clock counts from the last log
       });
       if (missing) { missing.focus(); return; }
+      // no clock running: the first set logged starts it, from that set's time (David, 12/5)
+      var da = store.get("draft", null); if (C.autoClock(da)) store.set("draft", da);
       var lg = store.get("draft", null).lifts[lid], ll = liftById(store.get("draft", null).template, lid);
       if (lg.logged && !(lg.r < ll.lo)) delete state.open[lid];   // logged folds back into the list; short of the range stays open to ask why
       render(); return;

@@ -572,6 +572,17 @@
     return { date: date, on: !!rem.on, every: rem.repeatMinutes * 60000, from: atMs(date, "00:00"), until: atMs(addDays(date, 1), "00:00"), items: items };
   }
 
+  // A set logged with no clock running starts the clock at that set's own log time (David, 12/5: "the
+  // workout clock should automatically start if I record a set ... I could start it manually before
+  // then"). A manual start is never moved. Un-logging the only set takes an auto-started clock back
+  // off, so a mis-tap leaves no clock running. Mutates the draft; true when it changed.
+  function autoClock(draft) {
+    if (!draft) return false;
+    var ats = Object.keys(draft.lifts || {}).map(function (id) { return draft.lifts[id]; }).filter(function (t) { return t && t.logged && t.at; }).map(function (t) { return t.at; });
+    if (!draft.startedAt && ats.length) { draft.startedAt = Math.min.apply(null, ats); draft.autoStart = true; return true; }
+    if (draft.autoStart && !ats.length) { delete draft.startedAt; delete draft.autoStart; return true; }
+    return false;
+  }
   function liftLo(P, tid, lid) { var t = P.sessions[tid], l = t && t.lifts.filter(function (x) { return x.id === lid; })[0]; return l ? l.lo : null; }
   // ---------- filing a session: id is the merge key (decision 0007); partial counts (decision 0009) ----------
   function fileSession(store, draft, P) {
@@ -621,7 +632,7 @@
     profile: profile, withShared: withShared, saveTraining: saveTraining,
     planCheck: planCheck, nextInQueue: nextInQueue, filedFor: filedFor, sessions: sessions,
     pkey: pkey, history: history, prescribe: prescribe, progressChart: progressChart,
-    estimateMinutes: estimateMinutes, pace: pace, recovery: recovery, trainedPatch: trainedPatch, WHY: WHY, liveSets: liveSets, effort: effort, restLabel: restLabel,
+    estimateMinutes: estimateMinutes, pace: pace, autoClock: autoClock, recovery: recovery, trainedPatch: trainedPatch, WHY: WHY, liveSets: liveSets, effort: effort, restLabel: restLabel,
     inDeload: inDeload, blockWeek: blockWeek, sessionsUntil: sessionsUntil,
     avg7: avg7, lastValue: lastValue, activities: activities, conditioningThisWeek: conditioningThisWeek,
     wallSquatsThisWeek: wallSquatsThisWeek, sessionFiledOn: sessionFiledOn,

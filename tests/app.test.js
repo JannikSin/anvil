@@ -594,6 +594,40 @@ test("the workout clock says what to do, never that he is behind (P9), and offer
   assert.equal(C.pace(s, { ...d, lifts: all }, t0 + 40 * 60000, "2026-10-18", P, 60).kind, "done");
 });
 
+test("the first set logged starts the workout clock at that set's time; a manual start is never moved (David 12/5)", () => {
+  const s = P.sessions["pull-a"], t0 = Date.parse("2026-12-05T07:00:00");
+  const a = s.lifts[0].id, b = s.lifts[1].id;
+  const d = { id: "d1", date: "2026-12-05", template: "pull-a", lifts: {} };
+  assert.equal(C.autoClock(d), false, "nothing logged: no clock");
+  assert.equal(d.startedAt, undefined);
+  d.lifts[a] = { logged: true, at: t0 + 9 * 60000 };
+  assert.equal(C.autoClock(d), true);
+  assert.equal(d.startedAt, t0 + 9 * 60000, "the clock starts at the first set's own time");
+  d.lifts[b] = { logged: true, at: t0 + 15 * 60000 };
+  assert.equal(C.autoClock(d), false, "a later set does not move it");
+  assert.equal(d.startedAt, t0 + 9 * 60000);
+  assert.equal(C.pace(s, d, t0 + 20 * 60000, "2026-12-05", P, 60).clock, "11:00", "the clock on screen runs from it");
+  // several lifts logged at once after the fact: the earliest log time wins
+  const late = { lifts: { [a]: { logged: true, at: t0 + 30 * 60000 }, [b]: { logged: true, at: t0 + 29 * 60000 } } };
+  C.autoClock(late);
+  assert.equal(late.startedAt, t0 + 29 * 60000);
+  // a mis-tap undone takes the auto-started clock back off, so Start is offered again
+  const undo = { lifts: { [a]: { logged: true, at: t0 } } };
+  C.autoClock(undo);
+  undo.lifts[a] = { logged: false, at: undefined };
+  assert.equal(C.autoClock(undo), true);
+  assert.equal(undo.startedAt, undefined);
+  assert.equal(C.pace(s, undo, t0, "2026-12-05", P, 60), null);
+  // started by hand before the first set: never moved, and never cleared by an un-log
+  const manual = { startedAt: t0, lifts: { [a]: { logged: true, at: t0 + 9 * 60000 } } };
+  assert.equal(C.autoClock(manual), false);
+  manual.lifts[a] = { logged: false };
+  assert.equal(C.autoClock(manual), false);
+  assert.equal(manual.startedAt, t0);
+  // the log button is wired to it
+  assert.match(readFileSync(new URL("../app/app.js", import.meta.url), "utf8"), /C\.autoClock\(/);
+});
+
 // ---------- the shared profile (plan 10/18, polaris + monolith): Mise owns it, Anvil reads it
 const SHARED = {
   body: { sex: "m", age: 20, heightIn: 73, weightLb: 192.6, goalWeightLb: 215 },
