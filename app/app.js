@@ -40,7 +40,10 @@
   // open: lift id -> 1 (the log row) or 2 (the log row and its coaching notes); absent is folded
   var state = { sel: today(), extra: false, tab: "day", open: {} };
   try { if (sessionStorage.getItem("anvil.v2.tab") === "gym") state.tab = "gym"; } catch (e) {}
-  function setTab(t) { state.tab = t; try { sessionStorage.setItem("anvil.v2.tab", t); } catch (e) {} render(); window.scrollTo(0, 0); }
+  // usage.js times each tab: the name of the tab, nothing on it (decision 0021)
+  function seen(t) { try { if (window.Usage && window.Usage.view) window.Usage.view(t); } catch (e) { /* never in the way */ } }
+  function setTab(t) { state.tab = t; try { sessionStorage.setItem("anvil.v2.tab", t); } catch (e) {} seen(t); render(); window.scrollTo(0, 0); }
+  seen(state.tab);
   function prof() { return C.profile(store, SEED); }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function fmt(n) { return n == null ? "" : (Math.round(n * 100) / 100).toString(); }

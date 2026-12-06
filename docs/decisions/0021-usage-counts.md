@@ -1,6 +1,8 @@
 # 0021: usage counts (usage.js)
 
-Status: proposed 2026-12-05 (zephyr), built on branch `zephyr/usage`, ships on David's yes.
+Status: accepted 2026-12-05 9:51 pm (David: "Definitely have usage tracking in Anvil and add it to every
+single app that we make ... Track as much use as you can ... nothing that you track and no data that you
+collect ever leaves my private"). Live since shell v59; v2 of the file since shell v60.
 
 ## Context
 David, 12/5: "I want it to track potentially how I use the app, how I interact with it ... what buttons
@@ -18,6 +20,9 @@ with the app." And: "Not in a feeding addiction kind of way." Today the only tra
 - `usage.js` (canonical copy in this repo, byte-identical copies in the sibling apps) counts opens,
   seconds on screen, presses by control label (`data-act`, `data-tab`), which controls were on screen,
   and four named good events: `set-logged`, `workout-filed`, `routine-tick`.
+- v2 (same night, "track as much as you can"): seconds per tab or screen (`Usage.view`), each open sized
+  into one of five buckets, seconds from opening to the first good event, opens from the installed app.
+  Still names and numbers only.
 - Nothing typed, no weights, no reps, no notes, no supplement names (`data-key` is not read), no token.
   Digit runs in any label become `#`. The Worker rebuilds every row from numbers and short labels.
 - Storage is `anvil.usage.*` (origin invariant, decision 0006). One aggregate per day, posted when the
