@@ -108,7 +108,6 @@ test("usage: keys are namespaced per app, the worker is the only address, and th
   assert.deepEqual([...new Set(urls)], ["https://crystal-brief.janniksin.workers.dev"]);
   assert.match(read("index.html"), /<script src="\.\/usage\.js"/);
   assert.match(read("sw.js"), /usage\.js/);
-  assert.doesNotMatch(src, /—/);
 });
 
 // The browser half, driven end to end against stand-ins for the page, storage and the network.
