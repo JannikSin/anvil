@@ -272,6 +272,8 @@
   }
 
   // ---------------------------------------------------------------- events
+  // a good thing just got recorded: counted by usage.js (a count and a name, nothing else; decision 0021)
+  function good(name) { try { if (window.Usage) window.Usage.event(name); } catch (e) { /* never in the way of a log */ } }
   app.addEventListener("click", function (e) {
     var b = e.target.closest("[data-act]");
     if (!b || b.disabled) return;
@@ -281,11 +283,11 @@
       var p = {}; p[b.dataset.key] = cur ? null : true;
       // the up tick keeps its clock time, so the morning runs from it (David, 12/3)
       if (b.dataset.key === "wake") p.wakeAt = cur ? null : nowHM();
-      C.upsertDay(store, date, { routine: p }); render(); return;
+      C.upsertDay(store, date, { routine: p }); if (!cur) good("routine-tick"); render(); return;
     }
     if (a === "supp") {
       var s = (C.day(store, sel).supplements || {})[b.dataset.key], q = {}; q[b.dataset.key] = s ? null : true;
-      C.upsertDay(store, sel, { supplements: q }); render(); return;
+      C.upsertDay(store, sel, { supplements: q }); if (!s) good("routine-tick"); render(); return;
     }
     if (a === "checkin") { openCheckin(sel); return; }
     if (a === "gotosession") { setTab("gym"); return; }
@@ -313,6 +315,7 @@
       // no clock running: the first set logged starts it, from that set's time (David, 12/5)
       var da = store.get("draft", null); if (C.autoClock(da)) store.set("draft", da);
       var lg = store.get("draft", null).lifts[lid], ll = liftById(store.get("draft", null).template, lid);
+      if (lg.logged) good("set-logged");
       if (lg.logged && !(lg.r < ll.lo)) delete state.open[lid];   // logged folds back into the list; short of the range stays open to ask why
       render(); return;
     }
@@ -325,7 +328,7 @@
     if (a === "file") {
       var dd = store.get("draft", null);
       if (!dd) return;
-      var rec = C.fileSession(store, dd, P); S.queueSession(rec.id); markTrained(rec.date); state.extra = false; render(); return;
+      var rec = C.fileSession(store, dd, P); S.queueSession(rec.id); markTrained(rec.date); good("workout-filed"); state.extra = false; render(); return;
     }
     if (a === "week") { openWeek(); return; }
     if (a === "settings") { openSettings(); return; }

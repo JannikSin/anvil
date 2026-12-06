@@ -71,6 +71,8 @@ export default [
       // drop-in shared verbatim across all seven PWAs — restyling it here
       // would fork it from the copies in the other repos
       "suggest.js",
+      // the cross-app usage counter: same shape, same reason (canonical copy lives here)
+      "usage.js",
     ],
   },
   js.configs.recommended,
